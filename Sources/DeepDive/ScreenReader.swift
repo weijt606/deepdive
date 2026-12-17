@@ -1,0 +1,424 @@
+import AppKit
+import ApplicationServices
+
+struct UIElementInfo {
+    let id: Int
+    let pid: pid_t
+    let element: AXUIElement
+    let role: String
+    let label: String
+    let frame: CGRect
+    let display: String
+}
+
+/// Turns the frontmost window's accessibility tree into a compact numbered list the model can act on.
+struct ScreenSnapshot {
+    let text: String
+    let pid: pid_t?
+    let blockedReason: String?
+}
+
+final class ScreenReader {
+    let policy: Policy
+    private(set) var elements: [Int: UIElementInfo] = [:]
+    private(set) var windowFrame: CGRect?
+    /// App and web page URL of the latest snapshot.
+    private(set) var lastPID: pid_t?
+    private(set) var lastURL: URL?
+    /// Pages shown by the top-level web areas at snapshot time (see `topWebAreaURLs`); nil when the window has no web content.
+    private(set) var lastPageKeys: Set<String>?
+    private var webURLs: [URL] = []
+
+    init(policy: Policy) {
+        self.policy = policy
+    }
+
+    var maxElements = 350
+
+    private var lines: [String] = []
+    private var nextID = 1
+    private var visited = 0
+    private var deadline = Date()
+    private var truncated = false
+    private var clip: CGRect?
+
+    private static let attributes = [
+        kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXValueAttribute,
+        kAXDescriptionAttribute, "AXPlaceholderValue", kAXPositionAttribute, kAXSizeAttribute,
+        kAXEnabledAttribute, kAXFocusedAttribute, kAXChildrenAttribute,
+    ] as CFArray
+
+    private static let interactiveRoles: Set<String> = [
+        "AXButton", "AXTextField", "AXTextArea", "AXLink", "AXMenuItem", "AXMenuButton",
+        "AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXComboBox", "AXSlider",
+        "AXIncrementor", "AXDisclosureTriangle", "AXColorWell", "AXDateField", "AXTab",
+    ]
+
+    /// Roles whose children are not listed when the element itself already has a label.
+    private static let leafWhenLabeled: Set<String> = ["AXButton", "AXLink", "AXMenuButton", "AXPopUpButton"]
+    /// Roles whose children are never listed.
+    private static let leafRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSlider"]
+
+    // MARK: - Frontmost app
+
+    static func frontmostAppElement() -> (AXUIElement, pid_t)? {
+        let system = AXUIElementCreateSystemWide()
+        var value: AnyObject?
+        if AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &value) == .success,
+           let v = value, CFGetTypeID(v) == AXUIElementGetTypeID()
+        {
+            let app = v as! AXUIElement
+            var pid: pid_t = 0
+            AXUIElementGetPid(app, &pid)
+            return (app, pid)
+        }
+        if let front = NSWorkspace.shared.frontmostApplication {
+            let pid = front.processIdentifier
+            return (AXUIElementCreateApplication(pid), pid)
+        }
+        return nil
+    }
+
+    static func frontmostPID() -> pid_t? { frontmostAppElement()?.1 }
+
+    // MARK: - Snapshot
+
+    func snapshot() -> ScreenSnapshot {
+        elements.removeAll()
+        lines.removeAll()
+        nextID = 1
+        visited = 0
+        truncated = false
+        windowFrame = nil
+        lastPID = nil
+        lastURL = nil
+        lastPageKeys = nil
+        webURLs = []
+        deadline = Date().addingTimeInterval(2.5)
+
+        guard let (app, pid) = Self.frontmostAppElement() else {
+            return ScreenSnapshot(text: "(无法获取最前方的应用)", pid: nil, blockedReason: nil)
+        }
+        lastPID = pid
+        let running = NSRunningApplication(processIdentifier: pid)
+        let appName = running?.localizedName ?? "未知应用"
+        let others = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.processIdentifier != pid }
+            .compactMap(\.localizedName)
+        let othersLine = others.isEmpty ? "" : "\nOther running apps: " + others.prefix(25).joined(separator: ", ")
+
+        if let reason = pid == getpid() ? "DeepDive 自己的窗口在最前面" : policy.appBlockReason(bundleID: running?.bundleIdentifier, name: appName) {
+            return blocked(reason, appName: appName, pid: pid, others: othersLine)
+        }
+
+        AXUIElementSetMessagingTimeout(app, 1.0)
+        // Makes Chrome/Electron apps expose their full accessibility tree.
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+
+        var header = "Frontmost app: \(appName)"
+
+        // Open menus and popovers live under the application, not the window.
+        if let appAttrs = fetch(app) {
+            for child in appAttrs.children {
+                if let role = Self.copyString(child, kAXRoleAttribute), role == "AXMenu" {
+                    clip = nil
+                    visit(child, depth: 0, parentText: nil)
+                }
+            }
+        }
+
+        if let window = Self.copyElement(app, kAXFocusedWindowAttribute)
+            ?? Self.copyElement(app, kAXMainWindowAttribute)
+        {
+            let title = Self.copyString(window, kAXTitleAttribute) ?? ""
+            header += " | Window: \"\(Self.truncate(title, 80))\""
+            windowFrame = Self.frame(of: window)
+            clip = windowFrame
+            visit(window, depth: 0, parentText: nil)
+        } else {
+            header += " | (no open window)"
+        }
+
+        // Check every web page in the window. The top-level ones are looked up with the same function the
+        // agent uses before each action, so the two always agree; a truncated walk may not have reached them.
+        if !webURLs.isEmpty || truncated {
+            let top = Self.topWebAreaURLs(pid: pid)
+            webURLs += top
+            lastPageKeys = Set(top.map(Policy.pageKey))
+            if lastURL == nil { lastURL = top.first }
+        }
+        for url in webURLs {
+            if let reason = policy.urlBlockReason(url) {
+                return blocked(reason, appName: appName, pid: pid, others: othersLine)
+            }
+        }
+        if let url = lastURL { header += "\nPage URL: \(Self.truncate(url.absoluteString, 150))" }
+
+        var out = header + othersLine + "\nElements:\n"
+        out += lines.isEmpty ? "(no accessible elements found; consider using screenshot)\n" : lines.joined(separator: "\n") + "\n"
+        if truncated { out += "... (more elements omitted; scroll, or use screenshot)\n" }
+        return ScreenSnapshot(text: Policy.redact(out), pid: pid, blockedReason: nil)
+    }
+
+    private func blocked(_ reason: String, appName: String, pid: pid_t, others: String) -> ScreenSnapshot {
+        elements.removeAll()
+        lines.removeAll()
+        let text = """
+        Frontmost app: \(appName)
+        BLOCKED: \(reason). Its content is hidden from you and you may not operate it. \
+        Switch to a different app with open_app, or call finish and tell the user this task needs an app or site you are not allowed to use.\(others)
+        """
+        return ScreenSnapshot(text: text, pid: pid, blockedReason: reason)
+    }
+
+    // MARK: - Traversal
+
+    private struct Attrs {
+        var role = ""
+        var subrole: String?
+        var title: String?
+        var value: AnyObject?
+        var desc: String?
+        var placeholder: String?
+        var frame: CGRect?
+        var enabled = true
+        var focused = false
+        var children: [AXUIElement] = []
+    }
+
+    private func fetch(_ el: AXUIElement) -> Attrs? {
+        var ref: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(el, Self.attributes, AXCopyMultipleAttributeOptions(rawValue: 0), &ref) == .success,
+              let vals = ref as? [AnyObject], vals.count == 11
+        else { return nil }
+        var a = Attrs()
+        a.role = Self.asString(vals[0]) ?? ""
+        a.subrole = Self.asString(vals[1])
+        a.title = Self.asString(vals[2])
+        a.value = Self.isAXError(vals[3]) ? nil : vals[3]
+        a.desc = Self.asString(vals[4])
+        a.placeholder = Self.asString(vals[5])
+        if let p = Self.asPoint(vals[6]), let s = Self.asSize(vals[7]) { a.frame = CGRect(origin: p, size: s) }
+        a.enabled = (vals[8] as? Bool) ?? true
+        a.focused = (vals[9] as? Bool) ?? false
+        a.children = (vals[10] as? [AXUIElement]) ?? []
+        return a
+    }
+
+    private func visit(_ el: AXUIElement, depth: Int, parentText: String?) {
+        if lines.count >= maxElements || visited >= 6000 || Date() > deadline {
+            truncated = true
+            return
+        }
+        guard depth < 64, let a = fetch(el) else { return }
+        visited += 1
+
+        // Skip subtrees scrolled out of the visible window area.
+        if let f = a.frame, f.width > 0, f.height > 0, let clip, !f.intersects(clip) { return }
+
+        if a.role == "AXWebArea" {
+            var value: AnyObject?
+            if AXUIElementCopyAttributeValue(el, "AXURL" as CFString, &value) == .success, let url = value as? URL {
+                webURLs.append(url)
+                if lastURL == nil { lastURL = url }
+            }
+        }
+
+        let label = Self.clean(a.title ?? a.desc ?? "")
+        var passText = label.isEmpty ? parentText : label
+
+        if let line = describe(a, label: label, parentText: parentText), let frame = a.frame {
+            let id = nextID
+            nextID += 1
+            let text = a.role == "AXStaticText" ? Self.clean(Self.valueString(a.value) ?? label) : label
+            elements[id] = UIElementInfo(
+                id: id, pid: lastPID ?? 0, element: el, role: a.role, label: text, frame: frame, display: "[\(id)] \(line)")
+            lines.append("[\(id)] \(line)")
+            if !text.isEmpty { passText = text }
+        }
+
+        if Self.leafRoles.contains(a.role) { return }
+        if Self.leafWhenLabeled.contains(a.role), !label.isEmpty { return }
+        for child in a.children {
+            visit(child, depth: depth + 1, parentText: passText)
+            if truncated { return }
+        }
+    }
+
+    private func describe(_ a: Attrs, label: String, parentText: String?) -> String? {
+        guard let f = a.frame, f.width >= 1, f.height >= 1 else { return nil }
+        let role = a.role
+        let kind: String
+
+        switch role {
+        case "AXStaticText":
+            let text = Self.clean(Self.valueString(a.value) ?? label)
+            guard !text.isEmpty, text != parentText else { return nil }
+            return "Text \"\(Self.truncate(text, 120))\""
+        case "AXImage":
+            guard !label.isEmpty, label != parentText else { return nil }
+            kind = "Image"
+        case "AXHeading":
+            guard !label.isEmpty else { return nil }
+            kind = "Heading"
+        case "AXMenuItem":
+            guard !label.isEmpty else { return nil }  // separators
+            kind = "MenuItem"
+        default:
+            guard Self.interactiveRoles.contains(role) else { return nil }
+            kind = Self.shortRole(role, subrole: a.subrole)
+        }
+
+        var s = kind
+        if !label.isEmpty { s += " \"\(Self.truncate(label, 80))\"" }
+
+        let isSecure = a.subrole == "AXSecureTextField"
+        if role == "AXCheckBox" || role == "AXRadioButton" {
+            if let n = a.value as? NSNumber { s += n.intValue != 0 ? " (checked)" : " (unchecked)" }
+        } else if !isSecure, let v = Self.valueString(a.value).map(Self.clean), !v.isEmpty, v != label {
+            s += " value=\"\(Self.truncate(v, 150))\""
+        } else if let ph = a.placeholder, !ph.isEmpty {
+            s += " placeholder=\"\(Self.truncate(Self.clean(ph), 60))\""
+        }
+        if a.focused { s += " (focused)" }
+        if !a.enabled { s += " (disabled)" }
+        return s
+    }
+
+    // MARK: - Helpers
+
+    static func shortRole(_ role: String, subrole: String?) -> String {
+        switch subrole {
+        case "AXSearchField": return "SearchField"
+        case "AXSecureTextField": return "PasswordField"
+        case "AXTabButton": return "Tab"
+        case "AXSwitch": return "Switch"
+        default: break
+        }
+        return role.hasPrefix("AX") ? String(role.dropFirst(2)) : role
+    }
+
+    static func currentFrame(of el: AXUIElement) -> CGRect? { frame(of: el) }
+
+    /// URLs of the top-level web areas in the app's focused window (not iframes inside them).
+    /// Breadth-first with a node and time budget; never descends into page content, so it stays fast.
+    static func topWebAreaURLs(pid: pid_t) -> [URL] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        guard let window = copyElement(app, kAXFocusedWindowAttribute) ?? copyElement(app, kAXMainWindowAttribute) else {
+            return []
+        }
+        var urls: [URL] = []
+        var queue = [window]
+        var index = 0
+        let deadline = Date().addingTimeInterval(0.8)
+        while index < queue.count, index < 4000, Date() < deadline {
+            let el = queue[index]
+            index += 1
+            if copyString(el, kAXRoleAttribute) == "AXWebArea" {
+                var value: AnyObject?
+                if AXUIElementCopyAttributeValue(el, "AXURL" as CFString, &value) == .success, let url = value as? URL {
+                    urls.append(url)
+                }
+                continue
+            }
+            var children: AnyObject?
+            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &children) == .success,
+               let list = children as? [AXUIElement]
+            {
+                queue.append(contentsOf: list)
+            }
+        }
+        return urls
+    }
+
+    /// The element that has keyboard focus in the app.
+    static func focusedElement(pid: pid_t) -> AXUIElement? {
+        copyElement(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute)
+    }
+
+    /// The topmost accessibility element at a screen point, and the pid of the app that owns it.
+    static func element(at point: CGPoint) -> (AXUIElement, pid_t)? {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+              let hit
+        else { return nil }
+        var pid: pid_t = 0
+        AXUIElementGetPid(hit, &pid)
+        return (hit, pid)
+    }
+
+    /// Role, subrole and all the human-readable text of an element (title, description, placeholder, help).
+    static func summary(of el: AXUIElement) -> (role: String, subrole: String, text: String) {
+        let role = copyString(el, kAXRoleAttribute) ?? ""
+        let subrole = copyString(el, kAXSubroleAttribute) ?? ""
+        let text = [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue", kAXHelpAttribute]
+            .compactMap { copyString(el, $0) }
+            .joined(separator: " ")
+        return (role, subrole, text)
+    }
+
+    static func frame(of el: AXUIElement) -> CGRect? {
+        var pos: AnyObject?
+        var size: AnyObject?
+        guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &pos) == .success,
+              AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &size) == .success,
+              let p = pos.flatMap(asPoint), let s = size.flatMap(asSize)
+        else { return nil }
+        return CGRect(origin: p, size: s)
+    }
+
+    static func copyElement(_ el: AXUIElement, _ attr: String) -> AXUIElement? {
+        var value: AnyObject?
+        guard AXUIElementCopyAttributeValue(el, attr as CFString, &value) == .success,
+              let v = value, CFGetTypeID(v) == AXUIElementGetTypeID()
+        else { return nil }
+        return (v as! AXUIElement)
+    }
+
+    static func copyString(_ el: AXUIElement, _ attr: String) -> String? {
+        var value: AnyObject?
+        guard AXUIElementCopyAttributeValue(el, attr as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    private static func isAXError(_ v: AnyObject) -> Bool {
+        guard CFGetTypeID(v) == AXValueGetTypeID() else { return false }
+        return AXValueGetType(v as! AXValue) == .axError
+    }
+
+    private static func asString(_ v: AnyObject) -> String? {
+        guard let s = v as? String, !s.isEmpty else { return nil }
+        return s
+    }
+
+    private static func asPoint(_ v: AnyObject) -> CGPoint? {
+        guard CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var p = CGPoint.zero
+        return AXValueGetValue(v as! AXValue, .cgPoint, &p) ? p : nil
+    }
+
+    private static func asSize(_ v: AnyObject) -> CGSize? {
+        guard CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var s = CGSize.zero
+        return AXValueGetValue(v as! AXValue, .cgSize, &s) ? s : nil
+    }
+
+    private static func valueString(_ v: AnyObject?) -> String? {
+        guard let v else { return nil }
+        if let s = v as? String { return s }
+        if CFGetTypeID(v) == CFBooleanGetTypeID() { return nil }
+        if let n = v as? NSNumber { return n.stringValue }
+        return nil
+    }
+
+    static func clean(_ s: String) -> String {
+        s.replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\"", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func truncate(_ s: String, _ n: Int) -> String {
+        s.count <= n ? s : String(s.prefix(n)) + "…"
+    }
+}

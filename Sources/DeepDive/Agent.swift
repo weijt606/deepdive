@@ -1,0 +1,505 @@
+import AppKit
+import ApplicationServices
+
+enum LogKind {
+    case user, info, dim, action, warn, error, success
+}
+
+/// Where the agent reports progress and asks the user for decisions.
+protocol AgentHost: AnyObject {
+    func log(_ kind: LogKind, _ text: String)
+    func confirm(_ what: String) async -> Bool
+    func ask(_ question: String) async -> String?
+}
+
+/// The observe → decide → act loop.
+final class Agent {
+    let client: LLMClient
+    let policy: Policy
+    let maxSteps = 40
+    weak var host: AgentHost?
+
+    private let reader: ScreenReader
+    private let input = InputController()
+    private var messages: [JSON] = []
+    private var screenMessageIndices: [Int] = []
+    private var stripReasoning = false
+    private var lastScreenshot: Screenshot?
+    private var vision: Bool { client.config.vision }
+
+    init(client: LLMClient, policy: Policy, host: AgentHost?) {
+        self.client = client
+        self.policy = policy
+        self.host = host
+        reader = ScreenReader(policy: policy)
+        reset()
+    }
+
+    func reset() {
+        messages = [["role": "system", "content": .string(Tools.systemPrompt(vision: vision))]]
+        screenMessageIndices = []
+        lastScreenshot = nil
+    }
+
+    // MARK: - Loop
+
+    func run(task: String) async {
+        if messages.count > 150 {
+            reset()
+            log(.dim, "（对话太长，已清空之前的上下文）")
+        }
+        lastScreenshot = nil
+        messages.append(["role": "user", "content": .string("Task: \(task)")])
+        attachScreen(image: nil)
+
+        for _ in 1...maxSteps {
+            if Task.isCancelled { return stopped() }
+
+            log(.dim, "…思考中")
+            let started = Date()
+            let reply: JSON
+            do {
+                reply = try await callModel()
+            } catch {
+                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    return stopped()
+                }
+                log(.error, error.localizedDescription)
+                return
+            }
+            log(.dim, String(format: "  （模型用时 %.1fs）", Date().timeIntervalSince(started)))
+
+            messages.append(cleaned(reply))
+            if let text = reply["content"]?.string.map(Self.stripThinking), !text.isEmpty {
+                log(.dim, "💭 " + text)
+            }
+
+            let calls = reply["tool_calls"]?.array ?? []
+            if calls.isEmpty {
+                // Model answered in plain text without a tool call: treat it as the end of the task.
+                log(.success, reply["content"]?.string.map(Self.stripThinking) ?? "完成")
+                return
+            }
+
+            var finished = false
+            var halted = false
+            var image: String?
+            for call in calls {
+                let id = call["id"]?.string ?? ""
+                let name = call["function"]?["name"]?.string ?? ""
+                let rawArgs = call["function"]?["arguments"]?.string ?? "{}"
+                var result = "Skipped: an earlier action in this batch changed the screen or failed. Re-plan from the new snapshot."
+                if !finished && !halted && !Task.isCancelled {
+                    let outcome: Outcome
+                    let trimmed = rawArgs.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let args = trimmed.isEmpty ? JSON.object([:]) : JSON.parse(trimmed), args.object != nil {
+                        outcome = await execute(name: name, args: args)
+                    } else {
+                        outcome = Outcome(text: "Error: the arguments were not a valid JSON object.", halt: true)
+                    }
+                    result = outcome.text
+                    finished = outcome.finished
+                    halted = outcome.halt
+                    if let img = outcome.image { image = img }
+                }
+                messages.append(["role": "tool", "tool_call_id": .string(id), "content": .string(result)])
+            }
+
+            if finished { return }
+            if Task.isCancelled { return stopped() }
+            try? await Task.sleep(nanoseconds: 350_000_000)  // let the UI settle
+            attachScreen(image: image)
+        }
+        log(.warn, "已达到最多 \(maxSteps) 步，先停在这里。")
+    }
+
+    private func log(_ kind: LogKind, _ text: String) {
+        host?.log(kind, text)
+    }
+
+    private func stopped() {
+        log(.warn, "已停止。")
+    }
+
+    private func callModel() async throws -> JSON {
+        let tools = Tools.definitions(vision: vision)
+        do {
+            return try await client.chat(messages: messages, tools: tools)
+        } catch let e as APIError where e.status == 400 && e.body.contains("reasoning_content") && !stripReasoning {
+            // Some endpoints reject reasoning_content in the input; drop it and retry once.
+            stripReasoning = true
+            messages = messages.map(cleaned)
+            return try await client.chat(messages: messages, tools: tools)
+        }
+    }
+
+    /// Keeps only the fields the API expects back on an assistant message.
+    private func cleaned(_ message: JSON) -> JSON {
+        guard var o = message.object, o["role"]?.string == "assistant" else { return message }
+        o = o.filter { ["role", "content", "tool_calls", "reasoning_content"].contains($0.key) }
+        if stripReasoning { o["reasoning_content"] = nil }
+        if o["content"] == nil { o["content"] = .null }
+        return .object(o)
+    }
+
+    /// Adds the current screen state; older snapshots are replaced by a placeholder to keep the context small.
+    private func attachScreen(image: String?) {
+        for i in screenMessageIndices {
+            messages[i] = ["role": "user", "content": "(Earlier screen state omitted.)"]
+        }
+        let snap = reader.snapshot()
+        if let reason = snap.blockedReason { log(.warn, "🔒 \(reason)，内容不会发给模型。") }
+        let snapshot = "Current screen:\n" + snap.text
+        screenMessageIndices = [messages.count]
+        if let image {
+            messages.append([
+                "role": "user",
+                "content": [
+                    ["type": "text", "text": .string(snapshot)],
+                    ["type": "image_url", "image_url": ["url": .string(image)]],
+                ],
+            ])
+        } else {
+            messages.append(["role": "user", "content": .string(snapshot)])
+        }
+    }
+
+    static func stripThinking(_ text: String) -> String {
+        var s = text
+        while let start = s.range(of: "<think>"), let end = s.range(of: "</think>", range: start.upperBound..<s.endIndex) {
+            s.removeSubrange(start.lowerBound..<end.upperBound)
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - Actions
+
+    struct Outcome {
+        var text: String
+        var image: String? = nil
+        var finished = false
+        /// Stop the rest of the current batch (error or user refusal), so the model re-plans.
+        var halt = false
+    }
+
+    private func execute(name: String, args: JSON) async -> Outcome {
+        let risky = args["risky"]?.bool ?? false
+        do {
+            if ["click", "type_text", "press_keys", "scroll", "click_point", "screenshot"].contains(name) {
+                try guardFrontmost()
+            }
+            switch name {
+            case "click":
+                let el = try element(args)
+                let double = args["double"]?.bool ?? false
+                let what = "\(double ? "双击" : "点击") \(el.display)"
+                try await approve(what, risky: risky || Policy.looksRisky(el.label))
+                log(.action, what)
+                let text = try click(el, double: double)
+                // Following a link loads a new page: look again before doing anything else.
+                return Outcome(text: text, halt: el.role == "AXLink")
+
+            case "type_text":
+                let text = args["text"]?.string ?? ""
+                let el = try args["element_id"].map { _ in try element(args) }
+                let submit = args["submit"]?.bool ?? false
+                var what = "输入 \"\(ScreenReader.truncate(text, 60))\""
+                if let el { what += " 到 \(el.display)" }
+                if submit { what += " 并回车" }
+                let target = el?.element ?? currentPID().flatMap(ScreenReader.focusedElement)
+                let submitRisky = submit && !(target.map(Self.isSearchField) ?? false)
+                try await approve(what, risky: risky || submitRisky)
+                log(.action, what)
+                if let el { try focus(el) }
+                if args["replace"]?.bool ?? false {
+                    try input.press(combo: "cmd+a")
+                    usleep(50_000)
+                }
+                try input.type(text)
+                if submit { input.press(code: KeyMap.returnKey) }
+                // Submitting usually changes the page or sends something: look again first.
+                return Outcome(text: "Typed \(text.count) characters\(submit ? " and pressed Return" : "").", halt: submit)
+
+            case "press_keys":
+                let keys = args["keys"]?.string ?? ""
+                let what = "按键 \(keys)"
+                let isEnter = Self.isEnterCombo(keys)
+                var keyRisky = Self.isDestructiveCombo(keys)
+                if isEnter {
+                    // Cmd/Ctrl+Return is the usual "send" shortcut; plain Return is safe only in a search or address field.
+                    let modified = keys.lowercased().contains("cmd") || keys.lowercased().contains("command")
+                        || keys.lowercased().contains("ctrl") || keys.lowercased().contains("control")
+                    let focused = currentPID().flatMap(ScreenReader.focusedElement)
+                    keyRisky = modified || !(focused.map(Self.isSearchField) ?? false)
+                }
+                try await approve(what, risky: risky || keyRisky)
+                log(.action, what)
+                try input.press(combo: keys)
+                return Outcome(text: "Pressed \(keys).", halt: isEnter)
+
+            case "open_app":
+                let app = (args["name"]?.string ?? "").trimmingCharacters(in: .whitespaces)
+                guard Policy.isPlainAppName(app) else {
+                    throw ToolError("open_app takes an app name such as 'Notes', not a path.")
+                }
+                guard let appURL = Policy.installedApp(named: app) else {
+                    throw ToolError("No app named '\(app)' in /Applications, /System/Applications or ~/Applications. Use the app's English name.")
+                }
+                let bundleID = Bundle(url: appURL)?.bundleIdentifier
+                if let reason = policy.appBlockReason(bundleID: bundleID, name: app) {
+                    throw ToolError("Blocked: \(reason). You may not open or operate it.")
+                }
+                log(.action, "打开应用 \(app)")
+                let text = try await openApp(appURL, name: app)
+                return Outcome(text: text + " Wait for the new screen snapshot before acting.", halt: true)
+
+            case "open_url":
+                var s = (args["url"]?.string ?? "").trimmingCharacters(in: .whitespaces)
+                if !s.contains("://") { s = "https://" + s }
+                guard let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                      Policy.normalizedHost(url) != nil
+                else {
+                    throw ToolError("Only http(s) URLs with a host are allowed: \(s)")
+                }
+                if let reason = policy.urlBlockReason(url) { throw ToolError("Blocked: \(reason).") }
+                log(.action, "打开网址 \(s)")
+                guard NSWorkspace.shared.open(url) else { throw ToolError("Could not open \(s)") }
+                try await Task.sleep(nanoseconds: 1_200_000_000)
+                return Outcome(text: "Opened \(s). Wait for the new screen snapshot before acting.", halt: true)
+
+            case "scroll":
+                let dir = args["direction"]?.string ?? "down"
+                let steps = min(max(args["amount"]?.int ?? 5, 1), 30)
+                let target = try args["element_id"].map { _ in try element(args) }
+                let point = target.map { center($0) } ?? reader.windowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
+                guard let point else { throw ToolError("Nothing to scroll") }
+                try checkPointBelongsToFrontmost(point)
+                let (dx, dy): (Int32, Int32) = switch dir {
+                case "up": (0, 3)
+                case "left": (3, 0)
+                case "right": (-3, 0)
+                default: (0, -3)
+                }
+                log(.action, "滚动 \(dir) ×\(steps)")
+                try input.scroll(at: point, dx: dx, dy: dy, steps: steps)
+                return Outcome(text: "Scrolled \(dir).")
+
+            case "wait":
+                let seconds = min(max(args["seconds"]?.double ?? 1, 0), 10)
+                log(.action, String(format: "等待 %.1f 秒", seconds))
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+                return Outcome(text: "Waited.")
+
+            case "screenshot":
+                guard vision else { throw ToolError("Screenshots are not available with this model.") }
+                guard let pid = reader.lastPID else { throw ToolError("No app to capture") }
+                log(.action, "截图（只截当前窗口）")
+                let shot = try await Screenshot.captureWindow(pid: pid)
+                lastScreenshot = shot
+                return Outcome(text: "Screenshot of the frontmost window (\(shot.width)x\(shot.height) px) is attached to the next message. click_point uses this image's pixel coordinates.", image: shot.dataURL)
+
+            case "click_point":
+                guard let shot = lastScreenshot else { throw ToolError("Take a screenshot first.") }
+                guard shot.pid == currentPID() else {
+                    throw ToolError("The screenshot is of a different app. Take a new screenshot first.")
+                }
+                guard let x = args["x"]?.double, let y = args["y"]?.double,
+                      x >= 0, y >= 0, x <= Double(shot.width), y <= Double(shot.height)
+                else { throw ToolError("x and y must be inside the screenshot") }
+                let p = shot.screenPoint(x: x, y: y)
+                let hitLabel = try checkPointBelongsToFrontmost(p)
+                let double = args["double"]?.bool ?? false
+                var what = "\(double ? "双击" : "点击") 截图坐标 (\(Int(x)), \(Int(y)))"
+                if !hitLabel.isEmpty { what += " \"\(ScreenReader.truncate(hitLabel, 40))\"" }
+                try await approve(what, risky: risky || Policy.looksRisky(hitLabel))
+                log(.action, what)
+                input.click(at: p, double: double)
+                return Outcome(text: "Clicked at (\(Int(x)), \(Int(y))).")
+
+            case "ask_user":
+                let q = args["question"]?.string ?? ""
+                log(.info, "❓ " + q)
+                guard let answer = await host?.ask(q) else {
+                    return Outcome(text: "The user skipped the question.")
+                }
+                log(.dim, "（已回答）")  // the answer itself is not written to the log
+                return Outcome(text: "User answered: \(answer)")
+
+            case "finish":
+                log(.success, args["summary"]?.string ?? "完成")
+                return Outcome(text: "Done.", finished: true)
+
+            default:
+                throw ToolError("Unknown tool \(name)")
+            }
+        } catch is CancellationError {
+            return Outcome(text: "Cancelled by user.", halt: true)
+        } catch let declined as Declined {
+            log(.warn, "已取消这一步：\(declined.what)")
+            return Outcome(text: "The user declined this action. Do not retry it; ask the user what to do instead, or finish.", halt: true)
+        } catch {
+            log(.error, error.localizedDescription)
+            return Outcome(text: "Error: \(error.localizedDescription)", halt: true)
+        }
+    }
+
+    private struct Declined: Error {
+        let what: String
+    }
+
+    /// Asks the user to confirm a risky action. Throws if they decline, if the task was stopped while
+    /// the dialog was open, or if the screen is no longer the one the action was planned against.
+    private func approve(_ what: String, risky: Bool) async throws {
+        guard risky else { return }
+        guard await host?.confirm(what) ?? false else { throw Declined(what: what) }
+        // The dialog took focus; wait until the target app is back in front, then check everything again.
+        for _ in 0..<20 {
+            if let pid = currentPID(), pid == reader.lastPID { break }
+            try await Task.sleep(nanoseconds: 75_000_000)
+        }
+        try Task.checkCancellation()
+        try guardFrontmost()
+    }
+
+    private func currentPID() -> pid_t? { ScreenReader.frontmostPID() }
+
+    /// Refuses to send input unless the app (and web page) in front is the allowed one the latest
+    /// snapshot showed. Fails closed when the frontmost app can't be determined.
+    private func guardFrontmost() throws {
+        guard let pid = currentPID() else { throw ToolError("Can't tell which app is in front; not acting.") }
+        if pid == getpid() {
+            throw ToolError("The DeepDive window is in front. Switch to the target app with open_app first.")
+        }
+        let app = NSRunningApplication(processIdentifier: pid)
+        if let reason = policy.appBlockReason(bundleID: app?.bundleIdentifier, name: app?.localizedName) {
+            throw ToolError("Blocked: \(reason). You may not operate it.")
+        }
+        guard pid == reader.lastPID else {
+            throw ToolError("The app in front changed since the last snapshot. Wait for the new snapshot before acting.")
+        }
+        if let expected = reader.lastPageKeys {
+            let now = ScreenReader.topWebAreaURLs(pid: pid)
+            for url in now {
+                if let reason = policy.urlBlockReason(url) { throw ToolError("Blocked: \(reason). You may not operate it.") }
+            }
+            guard !now.isEmpty || expected.isEmpty else {
+                throw ToolError("Couldn't confirm which page is open. Wait for the new snapshot before acting.")
+            }
+            guard Set(now.map(Policy.pageKey)) == expected else {
+                throw ToolError("The web page changed since the last snapshot. Wait for the new snapshot before acting.")
+            }
+        }
+    }
+
+    /// Before any coordinate-based input: the point must be on the frontmost (allowed) app's window,
+    /// not on DeepDive or a blocked app lying on top. Returns the label of the element there.
+    @discardableResult
+    private func checkPointBelongsToFrontmost(_ point: CGPoint) throws -> String {
+        guard let (hit, owner) = ScreenReader.element(at: point) else {
+            throw ToolError("Nothing to act on at that point.")
+        }
+        guard owner == currentPID(), owner != getpid() else {
+            throw ToolError("That point is covered by another app's window; not acting.")
+        }
+        return ScreenReader.summary(of: hit).text
+    }
+
+    private func element(_ args: JSON) throws -> UIElementInfo {
+        guard let id = args["element_id"]?.int else { throw ToolError("element_id is required") }
+        guard let el = reader.elements[id] else {
+            throw ToolError("Element [\(id)] is not in the latest snapshot. Use ids from the most recent screen.")
+        }
+        guard el.pid == currentPID() else {
+            throw ToolError("Element [\(id)] belongs to an app that is no longer in front. Wait for the new snapshot.")
+        }
+        return el
+    }
+
+    /// Search and address fields, where pressing Return only searches or navigates.
+    private static func isSearchField(_ el: AXUIElement) -> Bool {
+        let info = ScreenReader.summary(of: el)
+        if info.subrole == "AXSearchField" { return true }
+        guard ["AXTextField", "AXComboBox"].contains(info.role) else { return false }
+        let t = info.text.lowercased()
+        // Specific phrases only: plain "address" would also match "Email address" fields in forms.
+        return ["search", "搜索", "address and search", "address bar", "地址栏", "地址和搜索", "url", "网址", "find", "查找", "location"]
+            .contains { t.contains($0) }
+    }
+
+    /// Cmd+Delete (move to Trash), Shift+Cmd+Delete (empty Trash) and similar.
+    static func isDestructiveCombo(_ keys: String) -> Bool {
+        let parts = keys.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map(String.init)
+        let deleteKey = parts.contains { ["delete", "backspace", "forwarddelete"].contains($0) }
+        let modified = parts.contains { ["cmd", "command", "⌘", "alt", "option", "opt", "⌥"].contains($0) }
+        return deleteKey && modified
+    }
+
+    static func isEnterCombo(_ keys: String) -> Bool {
+        let last = keys.lowercased().split(separator: "+").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        return last == "return" || last == "enter"
+    }
+
+    private func center(_ el: UIElementInfo) -> CGPoint {
+        let f = ScreenReader.currentFrame(of: el.element) ?? el.frame
+        return CGPoint(x: f.midX, y: f.midY)
+    }
+
+    private func click(_ el: UIElementInfo, double: Bool) throws -> String {
+        let noPress: Set<String> = ["AXStaticText", "AXImage", "AXHeading", "AXTextField", "AXTextArea"]
+        if !double, !noPress.contains(el.role) {
+            var names: CFArray?
+            if AXUIElementCopyActionNames(el.element, &names) == .success,
+               let actions = names as? [String], actions.contains(kAXPressAction),
+               AXUIElementPerformAction(el.element, kAXPressAction as CFString) == .success
+            {
+                return "Pressed \(el.display)."
+            }
+        }
+        let p = center(el)
+        try checkPointBelongsToFrontmost(p)
+        input.click(at: p, double: double)
+        return "Clicked \(el.display)."
+    }
+
+    private func focus(_ el: UIElementInfo) throws {
+        let result = AXUIElementSetAttributeValue(el.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        if result != .success {
+            let p = center(el)
+            try checkPointBelongsToFrontmost(p)
+            input.click(at: p)
+        }
+        usleep(150_000)
+    }
+
+    private func openApp(_ appURL: URL, name: String) async throws -> String {
+        let before = currentPID()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = [appURL.path]
+        let err = Pipe()
+        p.standardError = err
+        p.standardOutput = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else {
+            let msg = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            throw ToolError("Could not open app '\(name)'. \(msg.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+        // Wait until the app is in front.
+        for _ in 0..<30 {
+            try Task.checkCancellation()
+            if let pid = currentPID(), pid != before { break }
+            if let front = NSWorkspace.shared.frontmostApplication?.localizedName,
+               front.localizedCaseInsensitiveContains(name) { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        // Check what actually came to the front, in case the name resolved to something unexpected.
+        if let pid = currentPID(), let app = NSRunningApplication(processIdentifier: pid),
+           let reason = policy.appBlockReason(bundleID: app.bundleIdentifier, name: app.localizedName)
+        {
+            throw ToolError("Blocked: \(reason). You may not operate it.")
+        }
+        return "Opened \(name)."
+    }
+}

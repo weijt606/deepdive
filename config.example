@@ -1,0 +1,22 @@
+# DeepDive configuration example.
+# Copy to ~/.config/deepdive/config and run: chmod 600 ~/.config/deepdive/config
+# Never commit the real file.
+
+# Required: your API key.
+DEEPDIVE_API_KEY=
+
+# DeepSeek's official API (default):
+DEEPDIVE_BASE_URL=https://api.deepseek.com
+DEEPDIVE_MODEL=deepseek-flash
+DEEPDIVE_VISION=1
+
+# Or any OpenAI-compatible endpoint, e.g. Nebius Token Factory.
+# List the models available to you with: deepdive --models deepseek
+# DEEPDIVE_BASE_URL=https://api.tokenfactory.nebius.com/v1
+# DEEPDIVE_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017-fast
+# DEEPDIVE_VISION=1
+
+# Optional blocklist adjustments (comma-separated).
+# DEEPDIVE_BLOCK_APPS=com.example.MyBankApp
+# DEEPDIVE_ALLOW_APPS=com.microsoft.VSCode
+# DEEPDIVE_BLOCK_DOMAINS=mybank.com,example.com/admin
