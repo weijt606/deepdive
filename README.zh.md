@@ -128,7 +128,9 @@ $DEEPDIVE --version
 
 0.0.1 是**回合式 computer use**：你输入任务，它看一眼、想一下、做一步，再看。我们的目标是**实时交互的体验**：直接说话、随时打断、听到它回应，就像有人在帮你操作电脑。DeepSeek 没有实时音视频接口，所以我们靠快速的文字回合、本机语音识别和事件驱动的屏幕读取来实现，不用视频流。
 
-**欢迎一起来做。** 从下面挑一项，先开个 issue 说明你在做，然后提交 PR。
+**欢迎一起来做。** 下面每一项都有对应的 GitHub issue。挑一个，在 issue 里留言认领，然后提交 PR。
+
+[![Good first issues](https://img.shields.io/github/issues/weijt606/deepdive/good%20first%20issue?style=flat-square&color=7057ff&label=good%20first%20issues)](https://github.com/weijt606/deepdive/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) [路线图 issue](https://github.com/weijt606/deepdive/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap) · [里程碑](https://github.com/weijt606/deepdive/milestones)
 
 ### 0.1.0：实时语音
 - [ ] 本机流式语音识别（Apple Speech 框架），音频不出你的 Mac

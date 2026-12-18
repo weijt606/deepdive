@@ -128,7 +128,9 @@ $DEEPDIVE --version
 
 DeepDive 0.0.1 is **turn-based computer use**: you type a task, it looks, thinks, acts, and looks again. The goal is a **real-time feel**: talk to it, interrupt it, and hear it answer, like having someone at your keyboard. DeepSeek has no real-time audio or video API, so we get there with fast text turns, on-device speech, and event-driven screen reading instead of a video stream.
 
-**We'd love your help.** Pick anything below, open an issue to say you're on it, and send a PR.
+**We'd love your help.** Every item below is a GitHub issue. Pick one, comment that you're on it, and send a PR.
+
+[![Good first issues](https://img.shields.io/github/issues/weijt606/deepdive/good%20first%20issue?style=flat-square&color=7057ff&label=good%20first%20issues)](https://github.com/weijt606/deepdive/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) [Roadmap issues](https://github.com/weijt606/deepdive/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap) · [Milestones](https://github.com/weijt606/deepdive/milestones)
 
 ### 0.1.0: Real-time voice
 - [ ] Streaming on-device speech recognition (Apple Speech framework); no audio leaves the Mac
