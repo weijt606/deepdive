@@ -39,6 +39,9 @@ struct ContentView: View {
             Composer(model: model)
         }
         .frame(minWidth: 480, minHeight: 440)
+        .sheet(isPresented: $model.showSettings) {
+            SettingsView(model: model)
+        }
     }
 }
 
@@ -52,7 +55,11 @@ private struct Header: View {
             StatusDot(activity: model.activity)
             VStack(alignment: .leading, spacing: 1) {
                 Text(statusText).font(.system(size: 13, weight: .semibold))
-                Text(model.modelName).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Button { model.showSettings = true } label: {
+                    Text(model.modelName).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .help("模型与 API 设置")
             }
             Spacer()
             if model.voice.enabled {
@@ -73,6 +80,8 @@ private struct Header: View {
                 .help("语音识别的语言")
             }
             Menu {
+                Button("模型与 API 设置…") { model.showSettings = true }
+                Divider()
                 Button("读取当前窗口（调试）") { model.dumpScreen() }.disabled(model.running || !model.trusted)
                 Button("清空对话") { model.clearConversation() }.disabled(model.running || model.entries.isEmpty)
                 Divider()
@@ -431,6 +440,11 @@ struct MenuBarContent: View {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
+        Button("模型与 API 设置…") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+            model.showSettings = true
+        }
         Button("退出 DeepDive") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
@@ -470,6 +484,12 @@ struct DeepDiveApp: App {
             ContentView(model: model)
         }
         .defaultSize(width: 540, height: 620)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("模型与 API 设置…") { model.showSettings = true }
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+        }
 
         MenuBarExtra {
             MenuBarContent(model: model)

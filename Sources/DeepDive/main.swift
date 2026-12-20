@@ -33,7 +33,7 @@ func runDiagnostics(_ body: @escaping () async -> Int32) -> Never {
 
 func loadClient() -> LLMClient? {
     guard let config = LLMConfig.load() else {
-        UI.error("没有找到 API key。请在 \(Config.file.path) 里填写 DEEPDIVE_API_KEY。")
+        UI.error("没有找到 API key。请在 DeepDive 窗口的“模型与 API 设置”里填写，或在 \(Config.file.path) 里填写 DEEPDIVE_API_KEY。")
         return nil
     }
     return LLMClient(config: config)

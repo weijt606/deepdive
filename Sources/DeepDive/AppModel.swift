@@ -52,8 +52,11 @@ final class AppModel: ObservableObject, AgentHost {
     }
 
     let voice: VoiceSettings
-    let modelName: String
-    private let vision: Bool
+    @Published private(set) var modelName = "未设置"
+    @Published private(set) var apiConfig: LLMConfig?
+    @Published private(set) var apiSource: LLMConfig.Source?
+    @Published var showSettings = false
+    private var vision = false
     private var agent: Agent?
     private var current: Task<RunOutcome, Never>?
     private var hotkeyInstalled = false
@@ -75,6 +78,8 @@ final class AppModel: ObservableObject, AgentHost {
     private var pendingInterrupt: (text: String, viaVoice: Bool)?
     /// Set when speaking stopped the running task; the next spoken task then continues it.
     private var stoppedForVoice = false
+    /// True while a risky action is being confirmed by voice; the talk key waits until it is over.
+    private var confirmingByVoice = false
     private var listenID = 0
     private var beginID = 0
     private var hudID = 0
@@ -100,13 +105,10 @@ final class AppModel: ObservableObject, AgentHost {
         voice = VoiceSettings.load()
         language = voice.language
         speaker = Speaker(chinese: voice.chinese)
-        let config = LLMConfig.load()
-        modelName = config.map { $0.model.split(separator: "/").last.map(String.init) ?? $0.model } ?? "未配置"
-        vision = config?.vision ?? false
-        if let config {
-            agent = Agent(client: LLMClient(config: config), policy: Policy.load(), host: nil)
-        }
         guard !preview else { return }
+        loadAPI()
+        // First start: nothing to talk to yet, so open the settings right away.
+        if agent == nil { showSettings = true }
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
             lastOtherApp = front
         }
@@ -134,7 +136,6 @@ final class AppModel: ObservableObject, AgentHost {
         Stopper.shared.onTalk = { [weak self] event in
             MainActor.assumeIsolated { self?.talkKey(event) }
         }
-        agent?.host = self
         hudController = HUDController(model: self)
         refreshSetup()
         // Ask for Accessibility once at launch: nothing works without it.
@@ -152,6 +153,7 @@ final class AppModel: ObservableObject, AgentHost {
         self.trusted = trusted
         self.hud = hud
         self.level = level
+        modelName = "DeepSeek-V4.1-Flash"
     }
     #endif
 
@@ -178,7 +180,42 @@ final class AppModel: ObservableObject, AgentHost {
         }
     }
 
+    /// Reads the model settings (environment, app settings, config file) and builds a fresh agent.
+    private func loadAPI() {
+        let config = LLMConfig.load()
+        apiConfig = config
+        apiSource = LLMConfig.source()
+        modelName = config.map { $0.model.split(separator: "/").last.map(String.init) ?? $0.model } ?? "未设置"
+        vision = config?.vision ?? false
+        agent = config.map { Agent(client: LLMClient(config: $0), policy: Policy.load(), host: self) }
+    }
+
+    /// Saves the settings panel: the key goes to the Keychain, the rest to the app's preferences.
+    /// Returns an error message, or nil on success. Takes effect right away (the conversation starts over).
+    func saveAPISettings(_ config: LLMConfig) -> String? {
+        guard !running else { return "任务执行中，等它结束再保存。" }
+        guard Keychain.setAPIKey(config.apiKey) else { return "没能把 key 存进钥匙串，请重试。" }
+        SavedAPISettings(baseURL: config.baseURL.absoluteString, model: config.model, vision: config.vision).save()
+        loadAPI()
+        refreshSetup()
+        addLog(.dim, "已切换到 \(modelName)。")
+        return nil
+    }
+
+    /// Deletes the key from the Keychain and the saved model settings; the config file, if any, applies again.
+    func clearAPISettings() {
+        guard !running else { return }
+        SavedAPISettings.remove()
+        loadAPI()
+        refreshSetup()
+        addLog(.dim, "已删除 App 里保存的 API key 和模型设置。")
+    }
+
     func fix(_ kind: SetupItem.Kind) {
+        if kind == .apiKey {
+            showSettings = true
+            return
+        }
         watchSetupUntil = Date().addingTimeInterval(10 * 60)
         Task {
             await Setup.fix(kind)
@@ -367,7 +404,7 @@ final class AppModel: ObservableObject, AgentHost {
     /// With `confirmHold`, the microphone only turns on once the key has been held briefly, so using the key
     /// as a modifier (special characters, Option-click) never starts recording.
     private func beginListening(confirmHold: Bool = false) {
-        guard voice.enabled, phase == .idle else { return }
+        guard voice.enabled, phase == .idle, !confirmingByVoice else { return }
         guard canRun else {
             if !confirmHold { flash(.failed(agent == nil ? "还没有配置 API key" : "还没有辅助功能权限"), seconds: 3) }
             return
@@ -498,45 +535,122 @@ final class AppModel: ObservableObject, AgentHost {
         if entries.count > 500 { entries.removeFirst(entries.count - 500) }
     }
 
-    nonisolated func confirm(_ what: String) async -> Bool {
-        await MainActor.run {
-            if speakingTask { speaker.say(.needConfirm) }
-            show(.waiting("需要你确认：\(Self.oneLine(what, limit: 60))"))
-            let previous = NSWorkspace.shared.frontmostApplication
-            NSApp.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "DeepDive 需要你确认"
-            alert.informativeText = "即将执行：\(what)"
-            alert.addButton(withTitle: "取消")  // default (Return) is the safe choice
-            alert.addButton(withTitle: "执行")
-            let approved = alert.runModal() == .alertSecondButtonReturn
-            addLog(approved ? .dim : .warn, approved ? "已确认：\(what)" : "已取消：\(what)")
-            show(.thinking)
-            restore(previous)
-            return approved
+    func confirm(_ what: String) async -> Bool {
+        let byVoice = voice.confirmByVoice && speakingTask && phase == .idle
+            && SpeechInput.availability(language) == .ready
+        if speakingTask && !byVoice { speaker.say(.needConfirm) }
+        show(.waiting("需要你确认：\(Self.oneLine(what, limit: 60))"))
+        let previous = NSWorkspace.shared.frontmostApplication
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "DeepDive 需要你确认"
+        alert.informativeText = "即将执行：\(what)"
+            + (byVoice ? "\n\n也可以直接说“确认”或“yes”。不说话、没听清或说别的，都会取消。" : "")
+        alert.addButton(withTitle: "取消")  // default (Return) is the safe choice
+        alert.addButton(withTitle: "执行")
+        // The dialog stays the source of truth: a voice answer only presses one of its buttons.
+        let listener = byVoice ? listenForConfirmation() : nil
+        let response = await runAlert(alert, onCancel: .alertFirstButtonReturn)
+        listener?.cancel()
+        if byVoice {
+            speaker.stop()
+            speech.cancel()
+            confirmingByVoice = false
+            level = 0
+        }
+        let approved = response == .alertSecondButtonReturn
+        addLog(approved ? .dim : .warn, approved ? "已确认：\(what)" : "已取消：\(what)")
+        show(.thinking)
+        restore(previous)
+        return approved
+    }
+
+    /// A button pressed by something other than the user's click (the voice answer).
+    private var pressedAlertButton: NSApplication.ModalResponse?
+
+    /// Shows an alert as app-modal, but handles its events a little at a time and yields between them,
+    /// so the main actor stays free: the status bar updates and voice recognition keep running while
+    /// it is open. (`runModal` would block every main-actor task until the dialog closes.)
+    /// Stopping the task closes the dialog with `onCancel`.
+    private func runAlert(_ alert: NSAlert, onCancel: NSApplication.ModalResponse) async -> NSApplication.ModalResponse {
+        alert.layout()
+        alert.window.center()
+        pressedAlertButton = nil
+        let session = NSApp.beginModalSession(for: alert.window)
+        defer {
+            NSApp.endModalSession(session)
+            alert.window.orderOut(nil)
+            pressedAlertButton = nil
+        }
+        while true {
+            let response = NSApp.runModalSession(session)
+            if response != .continue { return response }
+            if let pressed = pressedAlertButton { return pressed }
+            if Task.isCancelled { return onCancel }
+            try? await Task.sleep(nanoseconds: 15_000_000)
         }
     }
 
-    nonisolated func ask(_ question: String) async -> String? {
-        await MainActor.run {
-            if speakingTask { speaker.say(.question) }
-            show(.waiting("DeepDive 有个问题要问你"))
-            let previous = NSWorkspace.shared.frontmostApplication
-            NSApp.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
-            alert.messageText = "DeepDive 想问你"
-            alert.informativeText = question + "\n\n⚠️ 这个问题是模型写的，你的回答会发给模型服务商。不要在这里输入密码、验证码或其他机密信息。"
-            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-            alert.accessoryView = field
-            alert.addButton(withTitle: "回答")
-            alert.addButton(withTitle: "跳过")
-            alert.window.initialFirstResponder = field
-            let answered = alert.runModal() == .alertFirstButtonReturn
-            show(.thinking)
-            restore(previous)
-            return answered ? field.stringValue : nil
+    /// Speaks the fixed prompt, listens for at most five seconds and then answers the open dialog:
+    /// "执行" only for a clear "确认" / "yes", "取消" for everything else, silence included.
+    /// The user can still click a button at any time; the first answer wins.
+    private func listenForConfirmation() -> Task<Void, Never> {
+        // From the prompt on, the talk key must not start a second recording.
+        confirmingByVoice = true
+        return Task { @MainActor in
+            await speaker.sayAndWait(.confirmByVoice)
+            guard !Task.isCancelled else { return }
+            var heard = ""
+            var lastChange = Date()
+            do {
+                try speech.start(
+                    language: language,
+                    onPartial: { text in
+                        heard = text
+                        lastChange = Date()
+                        self.show(.waiting("正在听：\(Self.oneLine(text, limit: 40))"))
+                    },
+                    onLevel: { self.level = $0 })
+            } catch {
+                return
+            }
+            show(.waiting("请说“确认”执行，或点对话框里的按钮"))
+            let started = Date()
+            // Stop after five seconds, or once the answer has been quiet for a moment.
+            while !Task.isCancelled, Date().timeIntervalSince(started) < 5,
+                  heard.isEmpty || Date().timeIntervalSince(lastChange) < 0.8
+            {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            let text = await speech.finish()
+            level = 0
+            // The dialog may have been answered by a click while recognition finished.
+            guard !Task.isCancelled else { return }
+            let approved = VoiceSettings.isVoiceApproval(text)
+            addLog(.dim, text.isEmpty ? "语音确认：没听到回答，按取消处理" : "语音确认：听到“\(text)”，\(approved ? "执行" : "按取消处理")")
+            pressedAlertButton = approved ? .alertSecondButtonReturn : .alertFirstButtonReturn
         }
+    }
+
+    func ask(_ question: String) async -> String? {
+        if speakingTask { speaker.say(.question) }
+        show(.waiting("DeepDive 有个问题要问你"))
+        let previous = NSWorkspace.shared.frontmostApplication
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "DeepDive 想问你"
+        alert.informativeText = question + "\n\n⚠️ 这个问题是模型写的，你的回答会发给模型服务商。不要在这里输入密码、验证码或其他机密信息。"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        alert.accessoryView = field
+        alert.addButton(withTitle: "回答")
+        alert.addButton(withTitle: "跳过")
+        alert.window.initialFirstResponder = field
+        let answered = await runAlert(alert, onCancel: .alertSecondButtonReturn) == .alertFirstButtonReturn
+        show(.thinking)
+        restore(previous)
+        return answered ? field.stringValue : nil
     }
 
     private func restore(_ app: NSRunningApplication?) {

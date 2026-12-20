@@ -42,6 +42,12 @@ struct SnapshotTests {
         try #require(rep.representation(using: .png, properties: [:])).write(to: dir.appendingPathComponent(name + ".png"))
     }
 
+    @Test func settings() throws {
+        let model = AppModel(preview: true)
+        try render(SettingsView(model: model), size: NSSize(width: 500, height: 470), name: "6-settings-first-run")
+        try render(SettingsView(model: model), size: NSSize(width: 500, height: 470), name: "6-settings-dark", dark: true)
+    }
+
     @Test func window() throws {
         let size = NSSize(width: 540, height: 620)
         let model = AppModel(preview: true)

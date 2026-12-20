@@ -22,6 +22,8 @@ struct VoiceSettings: Equatable {
     /// Speech recognition locale, such as zh-CN or en-US.
     var language: String
     var speak: SpeakMode
+    /// Opt-in: risky actions in spoken tasks can also be confirmed by saying "确认" / "yes".
+    var confirmByVoice = false
 
     var chinese: Bool { language.lowercased().hasPrefix("zh") }
 
@@ -39,7 +41,17 @@ struct VoiceSettings: Equatable {
         let key = values["DEEPDIVE_TALK_KEY"].flatMap { TalkKey(rawValue: $0.lowercased()) } ?? .rightOption
         let speak = values["DEEPDIVE_SPEAK"].flatMap { SpeakMode(rawValue: $0.lowercased()) } ?? .auto
         let language = picked ?? values["DEEPDIVE_VOICE_LANG"] ?? defaultLanguage(preferredLanguages, supported: supported)
-        return VoiceSettings(enabled: enabled, talkKey: enabled ? key : .off, language: language, speak: enabled ? speak : .off)
+        let confirm = values["DEEPDIVE_VOICE_CONFIRM"].map { ["1", "true", "yes", "on"].contains($0.lowercased()) } ?? false
+        return VoiceSettings(enabled: enabled, talkKey: enabled ? key : .off, language: language, speak: enabled ? speak : .off,
+                             confirmByVoice: enabled && confirm)
+    }
+
+    /// Whether a spoken answer clearly approves a risky action. Only a plain "确认" or "yes" counts;
+    /// silence, anything unclear and anything longer means no.
+    static func isVoiceApproval(_ transcript: String) -> Bool {
+        let words = transcript.lowercased().unicodeScalars
+            .filter { !CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines).union(.symbols).contains($0) }
+        return ["确认", "yes"].contains(String(String.UnicodeScalarView(words)))
     }
 
     /// Picks a recognition locale from the system's preferred languages.
@@ -347,7 +359,7 @@ final class SpeechInput {
 @MainActor
 final class Speaker {
     enum Phrase: CaseIterable {
-        case ok, done, stopped, failed, outOfSteps, needConfirm, question, notHeard
+        case ok, done, stopped, failed, outOfSteps, needConfirm, question, notHeard, confirmByVoice
     }
 
     private let synth = AVSpeechSynthesizer()
@@ -369,6 +381,17 @@ final class Speaker {
         synth.stopSpeaking(at: .immediate)
     }
 
+    /// Speaks a phrase and returns once it has been said (at most 8 seconds), so the microphone
+    /// does not pick up DeepDive's own voice.
+    func sayAndWait(_ phrase: Phrase) async {
+        say(phrase)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        for _ in 0..<160 where synth.isSpeaking && !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+    }
+
     nonisolated static func text(_ phrase: Phrase, chinese: Bool) -> String {
         switch phrase {
         case .ok: chinese ? "好的" : "On it"
@@ -379,6 +402,7 @@ final class Speaker {
         case .needConfirm: chinese ? "需要你确认" : "Please confirm"
         case .question: chinese ? "我有个问题" : "I have a question"
         case .notHeard: chinese ? "没听清，请再说一次" : "Sorry, I didn't catch that"
+        case .confirmByVoice: chinese ? "需要你确认。要执行请说：确认。说别的或不说话都会取消。" : "Please confirm. Say yes to go ahead. Anything else, or silence, cancels."
         }
     }
 }

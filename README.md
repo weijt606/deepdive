@@ -30,28 +30,31 @@ cd deepdive
 ./scripts/build-app.sh        # builds and signs build/DeepDive.app
 ```
 
-**2. Add your API key**
+**2. Open the app and add your API key**
+
+```bash
+open build/DeepDive.app
+```
+
+On first start, DeepDive opens **Model & API settings**: pick a provider (DeepSeek, Nebius or any OpenAI-compatible endpoint), paste your API key, click **Test connection**, then **Save**. Each provider has a link to the page where you create a key. The key is stored in the macOS Keychain. You can reopen the settings with ⌘, or by clicking the model name at the top of the window.
+
+<details>
+<summary>Prefer a config file? (command-line users)</summary>
 
 ```bash
 mkdir -p ~/.config/deepdive
 cp config.example ~/.config/deepdive/config
 chmod 600 ~/.config/deepdive/config
 open -e ~/.config/deepdive/config     # fill in DEEPDIVE_API_KEY
+build/DeepDive.app/Contents/MacOS/deepdive --check    # test the endpoint and tool calling
 ```
 
-Check that the endpoint and tool calling work:
+The config file is used until you save settings in the app. Environment variables override both.
+</details>
 
-```bash
-build/DeepDive.app/Contents/MacOS/deepdive --check
-```
+**3. Grant permission**
 
-**3. Open the app and grant permission**
-
-```bash
-open build/DeepDive.app
-```
-
-The window opens with a **setup checklist**: each missing permission has a button that grants it or opens the right settings page. **Accessibility** is required; Microphone, Speech Recognition and the on-device speech model are needed for voice. Always start the app with `open`: if you run the binary inside the bundle from a terminal, macOS gives the permission to your terminal instead.
+The window shows a **setup checklist**: each missing permission has a button that grants it or opens the right settings page. **Accessibility** is required; Microphone, Speech Recognition and the on-device speech model are needed for voice. Always start the app with `open`: if you run the binary inside the bundle from a terminal, macOS gives the permission to your terminal instead.
 
 **4. Give it a task**
 
@@ -117,7 +120,7 @@ So far DeepDive has been tested with DeepSeek models served by Nebius (`deepseek
 
 ## Configuration
 
-Settings live in `~/.config/deepdive/config` (see [`config.example`](./config.example)). Environment variables with the same names override the file.
+The model, address and API key are easiest to set in the app (⌘,). Everything else, and the model settings for command-line use, live in `~/.config/deepdive/config` (see [`config.example`](./config.example)). For the model settings, environment variables win, then the settings saved in the app, then the config file.
 
 | Variable | Meaning |
 |---|---|
@@ -132,10 +135,11 @@ Settings live in `~/.config/deepdive/config` (see [`config.example`](./config.ex
 | `DEEPDIVE_VOICE_LANG` | Recognition language, such as `zh-CN` or `en-US`. Default: your system language. The 🌐 menu in the window overrides it and is remembered; its "reset" entry goes back to this setting |
 | `DEEPDIVE_TALK_KEY` | Hold-to-talk key: `right_option` (default), `right_command` or `off` |
 | `DEEPDIVE_SPEAK` | Spoken feedback: `auto` (only for spoken tasks, default), `on` or `off` |
+| `DEEPDIVE_VOICE_CONFIRM` | `1` lets you confirm a risky action in a spoken task by saying "yes" / "确认". Off by default. The dialog is still shown; silence, unclear speech or any other answer cancels |
 
 **Permissions.** Accessibility is required. Microphone and Speech Recognition are only needed for voice. Screen & System Audio Recording is only needed when screenshots are enabled; without it, DeepDive does not offer the screenshot tools to the model.
 
-**Signing.** `build-app.sh` signs with the first code-signing certificate in your keychain; set `DEEPDIVE_SIGN_IDENTITY` to choose another. With a certificate, permissions survive rebuilds. Without one, the app is ad-hoc signed and you must grant permissions again after every rebuild.
+**Signing.** `build-app.sh` signs with the first code-signing certificate in your keychain; set `DEEPDIVE_SIGN_IDENTITY` to choose another. With a certificate, permissions survive rebuilds. Without one, the app is ad-hoc signed and you must grant permissions again after every rebuild, and macOS asks once whether the rebuilt app may read the API key saved in the Keychain (choose "Always Allow").
 
 ## Terminal diagnostics
 
@@ -162,9 +166,9 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 - [x] Streaming on-device speech recognition (Apple Speech framework); no audio leaves the Mac
 - [x] Global push-to-talk hotkey that works from any app
 - [x] Interrupt mid-task: speaking stops the current step and merges the new instruction instead of starting over
-- [ ] Event-driven screen reading with `AXObserver` instead of re-reading after every step
+- [x] Wait for the interface to settle with `AXObserver` instead of fixed sleeps ([#10](https://github.com/weijt606/deepdive/issues/10)); refreshing only the changed part of the screen is still open
 - [x] Short spoken feedback with fixed phrases ("On it", "Done") and an off switch
-- [ ] Voice confirmation for risky actions (opt-in; button confirmation stays the default)
+- [x] Voice confirmation for risky actions (opt-in; button confirmation stays the default)
 
 ### 0.2.0: Reliability
 - [ ] A benchmark of 20+ real tasks across common apps, with success rate and time reported per release

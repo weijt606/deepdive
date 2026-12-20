@@ -28,6 +28,9 @@ final class Agent {
 
     private let reader: ScreenReader
     private let input = InputController()
+    private let settle = UISettle()
+    /// Set when an action in the current batch already waited for the screen (opening a page or an app).
+    private var settledByAction = false
     private var messages: [JSON] = []
     private var screenMessageIndices: [Int] = []
     private var stripReasoning = false
@@ -102,6 +105,8 @@ final class Agent {
             var finished = false
             var halted = false
             var image: String?
+            settle.prepare()
+            settledByAction = false
             for call in calls {
                 let id = call["id"]?.string ?? ""
                 let name = call["function"]?["name"]?.string ?? ""
@@ -123,13 +128,32 @@ final class Agent {
                 messages.append(["role": "tool", "tool_call_id": .string(id), "content": .string(result)])
             }
 
-            if finished { return .finished }
+            if finished {
+                settle.detach()
+                return .finished
+            }
+            if Task.isCancelled {
+                settle.detach()
+                return stopped()
+            }
+            // A page or app that was just opened has been waited for already, and nothing ran after it.
+            if halted && settledByAction {
+                settle.detach()
+            } else {
+                await waitForUI(.afterActions)
+            }
             if Task.isCancelled { return stopped() }
-            try? await Task.sleep(nanoseconds: 350_000_000)  // let the UI settle
             attachScreen(image: image)
         }
         log(.warn, "已达到最多 \(maxSteps) 步，先停在这里。")
         return .outOfSteps
+    }
+
+    /// Waits until the interface stops changing (see UISettle) and logs how long that took.
+    private func waitForUI(_ timing: UISettle.Timing) async {
+        guard let result = try? await settle.wait(timing) else { return }
+        let note = !result.observed ? "固定等待" : result.settled ? "\(result.changes) 处变化" : "到上限仍在变化"
+        log(.timing, String(format: "界面稳定 %.2fs（%@）", result.seconds, note))
     }
 
     private func log(_ kind: LogKind, _ text: String) {
@@ -283,8 +307,11 @@ final class Agent {
                 }
                 if let reason = policy.urlBlockReason(url) { throw ToolError("Blocked: \(reason).") }
                 log(.action, "打开网址 \(s)")
+                settle.prepare()
                 guard NSWorkspace.shared.open(url) else { throw ToolError("Could not open \(s)") }
-                try await Task.sleep(nanoseconds: 1_200_000_000)
+                await waitForUI(.afterOpeningURL)
+                settledByAction = true
+                try Task.checkCancellation()
                 return Outcome(text: "Opened \(s). Wait for the new screen snapshot before acting.", halt: true)
 
             case "scroll":
@@ -513,7 +540,9 @@ final class Agent {
                front.localizedCaseInsensitiveContains(name) { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        try await Task.sleep(nanoseconds: 400_000_000)
+        await waitForUI(.afterOpeningApp)
+        settledByAction = true
+        try Task.checkCancellation()
         // Check what actually came to the front, in case the name resolved to something unexpected.
         if let pid = currentPID(), let app = NSRunningApplication(processIdentifier: pid),
            let reason = policy.appBlockReason(bundleID: app.bundleIdentifier, name: app.localizedName)
