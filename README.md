@@ -107,9 +107,11 @@ These safeguards reduce risk but cannot remove it. Read [PRIVACY.md](PRIVACY.md)
 
 ## Requirements
 
-- macOS 14 or later
-- Xcode (Swift 6)
-- An API key from DeepSeek or another OpenAI-compatible provider whose model supports tool calling
+- macOS 14 or later. Development and testing so far: macOS 27 on an Apple silicon Mac; reports from older versions are welcome
+- A Mac with Apple silicon or Intel: `build-app.sh` builds for the Mac it runs on
+- Xcode (Swift 6) to build
+- An internet connection and an API key from DeepSeek or another OpenAI-compatible provider whose model supports tool calling
+- For voice (optional): a microphone, and an on-device speech model for your language, installed through System Settings → Keyboard → Dictation. macOS offers on-device models on Apple silicon Macs; on Intel Macs they may be missing, and voice is then unavailable: DeepDive never falls back to server recognition. Run `deepdive --voice` to check your Mac
 
 So far DeepDive has been tested with DeepSeek models served by Nebius (`deepseek-ai/DeepSeek-V4.1-Flash-1017-fast`). Reports from other providers are welcome.
 

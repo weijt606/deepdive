@@ -107,9 +107,11 @@ DeepDive 是独立的 App，系统权限只授给它自己，不会授给你的�
 
 ## 环境要求
 
-- macOS 14 及以上
-- Xcode（Swift 6）
-- DeepSeek 或其他 OpenAI 兼容服务商的 API key，模型需要支持 tool calling
+- macOS 14 及以上。目前在 Apple 芯片 Mac、macOS 27 上开发和测试；欢迎反馈旧版本上的情况
+- Apple 芯片或 Intel 芯片的 Mac 都可以：`build-app.sh` 按当前这台 Mac 的芯片构建
+- 构建需要 Xcode（Swift 6）
+- 能联网，并有 DeepSeek 或其他兼容 OpenAI 接口、支持工具调用的服务商的 API key
+- 语音（可选）：需要麦克风，以及对应语言的本机识别模型，在「系统设置 → 键盘 → 听写」里安装。macOS 在 Apple 芯片的 Mac 上提供本机模型；Intel Mac 上可能没有，这时语音用不了，DeepDive 不会改用服务器识别。运行 `deepdive --voice` 可以检查你的 Mac
 
 目前只用 Nebius 上的 DeepSeek 模型（`deepseek-ai/DeepSeek-V4.1-Flash-1017-fast`）测试过。欢迎反馈其他服务商的使用情况。
 
