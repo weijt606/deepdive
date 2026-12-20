@@ -22,7 +22,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `Setup.swift` | Permission checklist and the buttons that fix each item |
 | `Screenshot.swift` | ScreenCaptureKit screenshots of the frontmost window only |
 | `Stopper.swift` | Global keys: stop hotkey and hold-to-talk |
-| `Voice.swift` | On-device speech recognition, spoken feedback, the listening panel |
+| `Voice.swift` | On-device speech recognition, the talk-key detector, spoken feedback |
 
 ## Development
 

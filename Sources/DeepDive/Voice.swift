@@ -72,6 +72,11 @@ struct VoiceSettings: Equatable {
         ("zh-CN", "中文（普通话）"), ("zh-TW", "中文（台湾）"), ("zh-HK", "粤语"), ("en-US", "English (US)"), ("en-GB", "English (UK)"),
     ]
 
+    /// The menu's choices, with `current` added when it is not one of them (a system language such as fr-FR).
+    static func languageChoices(including current: String) -> [(id: String, name: String)] {
+        languageChoices.contains { $0.id == current } ? languageChoices : languageChoices + [(current, current)]
+    }
+
     static func languageName(_ id: String) -> String {
         languageChoices.first { $0.id == id }?.name ?? id
     }
@@ -138,6 +143,13 @@ struct TalkKeyDetector {
     }
 
     /// Any other key, mouse click or scroll while the key is held cancels the recording.
+    /// Forgets a held key whose release may have been missed (the event tap was briefly disabled).
+    mutating func reset() -> Event? {
+        guard downAt != nil else { return nil }
+        downAt = nil
+        return .cancel
+    }
+
     mutating func otherInput() -> Event? {
         guard downAt != nil else { return nil }
         downAt = nil
@@ -260,7 +272,9 @@ final class SpeechInput {
                     onPartial(text)
                 }
                 if done {
+                    // Recognition is over (time limit or error): the microphone has nothing left to do.
                     self.ended = true
+                    self.stopAudio()
                     self.deliver()
                 }
             }

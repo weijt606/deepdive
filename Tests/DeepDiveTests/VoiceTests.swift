@@ -29,6 +29,14 @@ struct VoiceSettingsTests {
         #expect(!v.chinese)
     }
 
+    @Test func languageMenuKeepsAnUnlistedCurrentLanguage() {
+        let listed = VoiceSettings.languageChoices(including: "zh-CN")
+        #expect(listed.map(\.id) == VoiceSettings.languageChoices.map(\.id))
+        let extra = VoiceSettings.languageChoices(including: "fr-FR")
+        #expect(extra.count == VoiceSettings.languageChoices.count + 1)
+        #expect(extra.last?.id == "fr-FR")
+    }
+
     @Test func languagePickedInTheAppWins() {
         let v = VoiceSettings.from(["DEEPDIVE_VOICE_LANG": "en-US"], preferredLanguages: ["en-US"], picked: "zh-CN")
         #expect(v.language == "zh-CN")
@@ -90,6 +98,16 @@ struct TalkKeyTests {
         #expect(d.otherInput() == .cancel)
         #expect(d.flagsChanged(keyCode: 61, flags: [], time: 12) == nil)
         #expect(d.otherInput() == nil)
+    }
+
+    @Test func resetAfterLostReleaseCancels() {
+        var d = TalkKeyDetector(.rightOption)!
+        #expect(d.reset() == nil)
+        _ = d.flagsChanged(keyCode: 61, flags: Self.rightOption, time: 10)
+        #expect(d.reset() == .cancel)
+        #expect(d.reset() == nil)
+        // The next hold works normally.
+        #expect(d.flagsChanged(keyCode: 61, flags: Self.rightOption, time: 20) == .begin)
     }
 
     @Test func otherModifierWhileHeldCancels() {

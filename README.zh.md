@@ -127,7 +127,7 @@ DeepDive 是独立的 App，系统权限只授给它自己，不会授给你的�
 | `DEEPDIVE_ALLOW_APPS` | 从默认黑名单里放行的 bundle id，逗号分隔 |
 | `DEEPDIVE_BLOCK_DOMAINS` | 额外屏蔽的网站，逗号分隔，可以带路径，如 `example.com/admin` |
 | `DEEPDIVE_VOICE` | `1`/`0`，语音输入（默认开） |
-| `DEEPDIVE_VOICE_LANG` | 识别语言，如 `zh-CN`、`en-US`。默认跟随系统语言。窗口里 🌐 菜单的选择优先 |
+| `DEEPDIVE_VOICE_LANG` | 识别语言，如 `zh-CN`、`en-US`。默认跟随系统语言。窗口里 🌐 菜单的选择优先，并会被记住；菜单里的“恢复默认”可以回到这里的设置 |
 | `DEEPDIVE_TALK_KEY` | 按住说话键：`right_option`（默认）、`right_command` 或 `off` |
 | `DEEPDIVE_SPEAK` | 语音播报：`auto`（只在语音任务时播报，默认）、`on` 或 `off` |
 

@@ -127,7 +127,7 @@ Settings live in `~/.config/deepdive/config` (see [`config.example`](./config.ex
 | `DEEPDIVE_ALLOW_APPS` | Bundle ids to remove from the default blocklist, comma-separated |
 | `DEEPDIVE_BLOCK_DOMAINS` | Extra sites to block, comma-separated; may include a path, such as `example.com/admin` |
 | `DEEPDIVE_VOICE` | `1`/`0`: voice input (default on) |
-| `DEEPDIVE_VOICE_LANG` | Recognition language, such as `zh-CN` or `en-US`. Default: your system language. The 🌐 menu in the window overrides it |
+| `DEEPDIVE_VOICE_LANG` | Recognition language, such as `zh-CN` or `en-US`. Default: your system language. The 🌐 menu in the window overrides it and is remembered; its "reset" entry goes back to this setting |
 | `DEEPDIVE_TALK_KEY` | Hold-to-talk key: `right_option` (default), `right_command` or `off` |
 | `DEEPDIVE_SPEAK` | Spoken feedback: `auto` (only for spoken tasks, default), `on` or `off` |
 

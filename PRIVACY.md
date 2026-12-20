@@ -23,7 +23,7 @@ Redaction is pattern-based and **cannot catch everything**. Assume that anything
 ## Voice
 
 - Speech is recognized by Apple's **on-device** speech recognizer. DeepDive sets `requiresOnDeviceRecognition`, so if your Mac has no on-device model for the language, it refuses to record rather than fall back to Apple's servers.
-- The microphone is only on while you hold the talk key (it turns on after a quarter second, so using the key as a modifier never records), or after you click 🎙 until you click again. A floating panel shows that DeepDive is listening. Pressing another key, clicking or scrolling while holding the talk key cancels the recording.
+- The microphone is only on while you hold the talk key (it turns on after a quarter second, so using the key as a modifier never records), or after you click 🎙 until you click again, and never longer than one minute per recording. A floating panel shows that DeepDive is listening. Pressing another key, clicking or scrolling while holding the talk key cancels the recording.
 - Recordings are never saved or sent anywhere. Only the recognized text is used, exactly like a typed task: it is sent to your model provider and written to the local log.
 - Spoken feedback uses fixed phrases ("Done", "Please confirm") and never reads screen content aloud.
 

@@ -58,6 +58,8 @@ final class AppModel: ObservableObject, AgentHost {
     private var current: Task<RunOutcome, Never>?
     private var hotkeyInstalled = false
     private var setupTimer: Timer?
+    /// After a fix button, keep checking for a while even for optional items (a model download, say).
+    private var watchSetupUntil = Date.distantPast
     private var hudController: HUDController?
     /// The app the user was in before switching to DeepDive; tasks run against it.
     private var lastOtherApp: NSRunningApplication?
@@ -164,7 +166,8 @@ final class AppModel: ObservableObject, AgentHost {
             if !hotkeyInstalled { addLog(.warn, "全局快捷键没装上：请用窗口里的按钮说话和停止。") }
         }
         // Keep checking while something is missing, so the checklist updates as soon as the user grants it.
-        let missing = items.contains { !$0.ok }
+        let missing = items.contains { $0.required && !$0.ok }
+            || (Date() < watchSetupUntil && items.contains { !$0.ok })
         if missing, setupTimer == nil {
             setupTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshSetup() }
@@ -176,10 +179,18 @@ final class AppModel: ObservableObject, AgentHost {
     }
 
     func fix(_ kind: SetupItem.Kind) {
+        watchSetupUntil = Date().addingTimeInterval(10 * 60)
         Task {
             await Setup.fix(kind)
             refreshSetup()
         }
+    }
+
+    /// Forgets the 🌐 pick, so DEEPDIVE_VOICE_LANG or the system language applies again.
+    func resetLanguage() {
+        UserDefaults.standard.removeObject(forKey: VoiceSettings.languageDefaultsKey)
+        language = VoiceSettings.load().language
+        UserDefaults.standard.removeObject(forKey: VoiceSettings.languageDefaultsKey)
     }
 
     private func languageChanged() {
@@ -213,7 +224,12 @@ final class AppModel: ObservableObject, AgentHost {
             return flash(.failed("还没有辅助功能权限"), seconds: 4)
         }
         if running {
-            pendingInterrupt = (text, viaVoice)
+            if let earlier = pendingInterrupt {
+                // Both instructions arrived before the old task stopped: keep both, in order.
+                pendingInterrupt = (earlier.text + "\n" + text, earlier.viaVoice || viaVoice)
+            } else {
+                pendingInterrupt = (text, viaVoice)
+            }
             addLog(.warn, "打断当前任务，改做新指令…")
             current?.cancel()
             return
@@ -388,6 +404,7 @@ final class AppModel: ObservableObject, AgentHost {
                 listening = true
                 listenID += 1
                 pauseRunningTaskWhileTalking(listenID)
+                stopListeningAfterLimit(listenID)
             } catch {
                 phase = .idle
                 refreshSetup()
@@ -405,6 +422,15 @@ final class AppModel: ObservableObject, AgentHost {
             stoppedForVoice = true
             addLog(.warn, "你在说话，先停下当前任务…")
             current.cancel()
+        }
+    }
+
+    /// A recording never runs longer than a minute, even if the 🎙 button was left on or a key release was missed.
+    private func stopListeningAfterLimit(_ id: Int) {
+        Task {
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            guard phase == .listening, listenID == id else { return }
+            endListening(send: true)
         }
     }
 

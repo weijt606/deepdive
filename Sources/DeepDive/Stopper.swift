@@ -61,6 +61,8 @@ final class Stopper {
     private func handle(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            // The talk key's release may have been lost while the tap was off: never keep recording on a guess.
+            if let talkEvent = talk?.reset() { onTalk?(talkEvent) }
             return
         }
         // Ignore DeepDive's own synthetic input.

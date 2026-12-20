@@ -58,11 +58,13 @@ private struct Header: View {
             if model.voice.enabled {
                 Menu {
                     Picker("识别语言", selection: $model.language) {
-                        ForEach(VoiceSettings.languageChoices, id: \.id) { choice in
+                        ForEach(VoiceSettings.languageChoices(including: model.language), id: \.id) { choice in
                             Text(choice.name).tag(choice.id)
                         }
                     }
                     .pickerStyle(.inline)
+                    Divider()
+                    Button("恢复默认（配置文件或系统语言）") { model.resetLanguage() }
                 } label: {
                     Label(VoiceSettings.languageName(model.language), systemImage: "globe")
                 }
