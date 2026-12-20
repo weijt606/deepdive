@@ -16,6 +16,16 @@ DEEPDIVE_VISION=1
 # DEEPDIVE_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017-fast
 # DEEPDIVE_VISION=1
 
+# Voice (on by default). Speech is recognized on this Mac only; check with: deepdive --voice
+# Recognition language (default: your system language):
+# DEEPDIVE_VOICE_LANG=zh-CN
+# Hold-to-talk key: right_option (default), right_command or off:
+# DEEPDIVE_TALK_KEY=right_option
+# Spoken feedback: auto (spoken tasks only, default), on or off:
+# DEEPDIVE_SPEAK=auto
+# Turn voice off entirely:
+# DEEPDIVE_VOICE=0
+
 # Optional blocklist adjustments (comma-separated).
 # DEEPDIVE_BLOCK_APPS=com.example.MyBankApp
 # DEEPDIVE_ALLOW_APPS=com.microsoft.VSCode

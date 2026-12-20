@@ -6,7 +6,7 @@ DeepDive has no servers and collects no telemetry. This document explains where 
 
 On every step of a task, DeepDive sends the following to **the model provider you configured** (`DEEPDIVE_BASE_URL`):
 
-- The task you typed
+- The task you typed or said (as text; audio never leaves your Mac)
 - A text description of the frontmost window: button labels, text fields and their contents, visible text, and the page URL in browsers
 - A screenshot of the frontmost window (never the whole screen), **only** if `DEEPDIVE_VISION=1` and the model asks for one
 - The names of your other running apps
@@ -19,6 +19,13 @@ Before sending, DeepDive:
 - Captures only the frontmost window in screenshots, after checking that its app and page are allowed
 
 Redaction is pattern-based and **cannot catch everything**. Assume that anything visible in the frontmost window may be sent.
+
+## Voice
+
+- Speech is recognized by Apple's **on-device** speech recognizer. DeepDive sets `requiresOnDeviceRecognition`, so if your Mac has no on-device model for the language, it refuses to record rather than fall back to Apple's servers.
+- The microphone is only on while you hold the talk key (it turns on after a quarter second, so using the key as a modifier never records), or after you click 🎙 until you click again. A floating panel shows that DeepDive is listening. Pressing another key, clicking or scrolling while holding the talk key cancels the recording.
+- Recordings are never saved or sent anywhere. Only the recognized text is used, exactly like a typed task: it is sent to your model provider and written to the local log.
+- Spoken feedback uses fixed phrases ("Done", "Please confirm") and never reads screen content aloud.
 
 ## Your model provider
 

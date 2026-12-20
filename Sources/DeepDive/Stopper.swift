@@ -1,45 +1,51 @@
 import AppKit
 
-/// Global stop hotkey (Control+Option+Esc) that cancels the running task from any app.
+/// Global keys, watched with a listen-only event tap (it never blocks or changes keystrokes):
+/// Control+Option+Esc cancels the running task from any app, and an optional hold-to-talk key.
 final class Stopper {
     static let shared = Stopper()
 
     private let lock = NSLock()
-    private var current: Task<Void, Never>?
+    private var cancelCurrent: (() -> Void)?
     fileprivate var tap: CFMachPort?
+    fileprivate var talk: TalkKeyDetector?
     var onStop: (() -> Void)?
+    /// Called on the main thread with hold-to-talk events.
+    var onTalk: ((TalkKeyDetector.Event) -> Void)?
 
-    func track(_ task: Task<Void, Never>?) {
+    func track<T>(_ task: Task<T, Never>?) {
         lock.lock()
-        current = task
+        cancelCurrent = task.map { t in { t.cancel() } }
+        lock.unlock()
+    }
+
+    func untrack() {
+        lock.lock()
+        cancelCurrent = nil
         lock.unlock()
     }
 
     func stop() {
         lock.lock()
-        let task = current
+        let cancel = cancelCurrent
+        cancelCurrent = nil
         lock.unlock()
-        guard let task, !task.isCancelled else { return }
-        task.cancel()
+        guard let cancel else { return }
+        cancel()
         onStop?()
     }
 
     /// Needs Accessibility (or Input Monitoring) permission; returns false if the tap can't be created.
-    func installHotkey() -> Bool {
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+    func installHotkey(talkKey: VoiceSettings.TalkKey = .off) -> Bool {
+        talk = TalkKeyDetector(talkKey)
+        // Mouse buttons and scrolling are watched too: Option-click or Option-drag while the talk key is held is a gesture, not speech.
+        let types: [CGEventType] = [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        let mask = types.reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
             eventsOfInterest: mask,
             callback: { _, type, event, _ in
-                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                    if let tap = Stopper.shared.tap { CGEvent.tapEnable(tap: tap, enable: true) }
-                } else if type == .keyDown,
-                          event.getIntegerValueField(.eventSourceUserData) != InputController.marker,
-                          event.getIntegerValueField(.keyboardEventKeycode) == 53,
-                          event.flags.contains(.maskControl), event.flags.contains(.maskAlternate)
-                {
-                    Stopper.shared.stop()
-                }
+                Stopper.shared.handle(type, event)
                 return Unmanaged.passUnretained(event)
             },
             userInfo: nil)
@@ -49,5 +55,28 @@ final class Stopper {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         return true
+    }
+
+    /// Runs on the main thread (the tap's run loop source is on the main run loop).
+    private func handle(_ type: CGEventType, _ event: CGEvent) {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return
+        }
+        // Ignore DeepDive's own synthetic input.
+        guard event.getIntegerValueField(.eventSourceUserData) != InputController.marker else { return }
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        var talkEvent: TalkKeyDetector.Event?
+        if type == .keyDown {
+            talkEvent = talk?.keyDown()
+            if code == 53, event.flags.contains(.maskControl), event.flags.contains(.maskAlternate) {
+                stop()
+            }
+        } else if type == .flagsChanged {
+            talkEvent = talk?.flagsChanged(keyCode: code, flags: event.flags, time: ProcessInfo.processInfo.systemUptime)
+        } else {
+            talkEvent = talk?.otherInput()
+        }
+        if let talkEvent { onTalk?(talkEvent) }
     }
 }

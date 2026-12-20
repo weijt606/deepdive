@@ -1,309 +1,478 @@
 import AppKit
-import ApplicationServices
 import SwiftUI
-
-struct LogEntry: Identifiable {
-    let id = UUID()
-    let kind: LogKind
-    let text: String
-}
-
-/// Appends actions and messages (never screen snapshots) to ~/Library/Logs/DeepDive/deepdive.log.
-enum FileLog {
-    private static let queue = DispatchQueue(label: "deepdive.log")
-    static let url: URL = {
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DeepDive")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("deepdive.log")
-    }()
-
-    static func write(_ kind: LogKind, _ text: String) {
-        let line = "\(ISO8601DateFormatter().string(from: Date())) [\(kind)] \(text)\n"
-        queue.async {
-            if !FileManager.default.fileExists(atPath: url.path) {
-                FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
-            }
-            guard let handle = try? FileHandle(forWritingTo: url) else { return }
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            try? handle.close()
-        }
-    }
-}
-
-@MainActor
-final class AppModel: ObservableObject, AgentHost {
-    @Published var entries: [LogEntry] = []
-    @Published var input = ""
-    @Published var running = false
-    @Published var trusted = AXIsProcessTrusted()
-    @Published var statusLine = ""
-
-    private var agent: Agent?
-    private var current: Task<Void, Never>?
-    private var hotkeyInstalled = false
-    private var trustTimer: Timer?
-    /// The app the user was in before switching to DeepDive; tasks run against it.
-    private var lastOtherApp: NSRunningApplication?
-
-    init() {
-        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
-            lastOtherApp = front
-        }
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.processIdentifier != getpid()
-            else { return }
-            MainActor.assumeIsolated { self?.lastOtherApp = app }
-        }
-        let policy = Policy.load()
-        if let config = LLMConfig.load() {
-            agent = Agent(client: LLMClient(config: config), policy: policy, host: nil)
-            statusLine = "v\(DeepDive.version) · \(config.model) · 截图\(config.vision ? "开" : "关")"
-        } else {
-            statusLine = "未配置 API key"
-        }
-        Stopper.shared.onStop = { [weak self] in
-            Task { @MainActor in self?.addLog(.warn, "⏹ 收到停止指令，正在停止…") }
-        }
-    }
-
-    func onAppear() {
-        agent?.host = self
-        if agent == nil {
-            addLog(.error, "没有找到 API key，请在 \(Config.file.path) 里填写 DEEPDIVE_API_KEY，然后重新打开 DeepDive。")
-        }
-        checkTrust(prompt: true)
-        if !trusted {
-            trustTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.checkTrust(prompt: false) }
-            }
-        }
-    }
-
-    func checkTrust(prompt: Bool) {
-        let options = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
-        trusted = AXIsProcessTrustedWithOptions(options)
-        guard trusted else { return }
-        trustTimer?.invalidate()
-        trustTimer = nil
-        if !hotkeyInstalled {
-            hotkeyInstalled = Stopper.shared.installHotkey()
-            addLog(.dim, hotkeyInstalled ? "已获得辅助功能权限。随时按 ⌃⌥Esc 停止。" : "已获得权限，但停止快捷键没装上，请用窗口里的“停止”按钮。")
-        }
-    }
-
-    func openAccessibilitySettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-    }
-
-    func submit() {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !running, let agent else { return }
-        input = ""
-        if text == "/reset" {
-            agent.reset()
-            addLog(.dim, "上下文已清空。")
-            return
-        }
-        guard trusted else {
-            addLog(.error, "还没有辅助功能权限。")
-            return
-        }
-        addLog(.user, "› " + text)
-        running = true
-        handOffFocus()
-        let task = Task.detached { [agent] in
-            await Self.waitUntilNotFrontmost()
-            await agent.run(task: text)
-        }
-        current = task
-        Stopper.shared.track(task)
-        Task {
-            await task.value
-            self.running = false
-            self.current = nil
-            Stopper.shared.track(nil)
-        }
-    }
-
-    /// Brings back the app the user was using, so the agent sees and operates that instead of this window.
-    private func handOffFocus() {
-        if let app = lastOtherApp, !app.isTerminated {
-            app.activate()
-        } else {
-            NSApp.deactivate()
-        }
-    }
-
-    /// Waits (up to 1.5s) until another app is in front.
-    nonisolated private static func waitUntilNotFrontmost() async {
-        for _ in 0..<15 {
-            if let pid = ScreenReader.frontmostPID(), pid != getpid() { break }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-        try? await Task.sleep(nanoseconds: 150_000_000)
-    }
-
-    func stop() {
-        Stopper.shared.stop()
-    }
-
-    /// Debug: shows what the model would see for the frontmost window (with the blocklist applied).
-    func dumpScreen() {
-        guard trusted else { return addLog(.error, "还没有辅助功能权限。") }
-        addLog(.dim, "3 秒后读取最前方窗口，请切换到目标应用…")
-        handOffFocus()
-        Task.detached {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            let start = Date()
-            let snap = ScreenReader(policy: Policy.load()).snapshot()
-            let ms = Int(Date().timeIntervalSince(start) * 1000)
-            await MainActor.run {
-                self.entries.append(LogEntry(kind: .info, text: snap.text))
-                self.addLog(.dim, "（读取用时 \(ms)ms，\(snap.text.count) 字符；这段内容不写入日志文件）")
-            }
-        }
-    }
-
-    // MARK: - AgentHost
-
-    nonisolated func log(_ kind: LogKind, _ text: String) {
-        Task { @MainActor in self.addLog(kind, text) }
-    }
-
-    func addLog(_ kind: LogKind, _ text: String) {
-        entries.append(LogEntry(kind: kind, text: text))
-        if entries.count > 500 { entries.removeFirst(entries.count - 500) }
-        FileLog.write(kind, text)
-    }
-
-    nonisolated func confirm(_ what: String) async -> Bool {
-        await MainActor.run {
-            let previous = NSWorkspace.shared.frontmostApplication
-            NSApp.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "DeepDive 需要你确认"
-            alert.informativeText = "即将执行：\(what)"
-            alert.addButton(withTitle: "取消")  // default (Return) is the safe choice
-            alert.addButton(withTitle: "执行")
-            let approved = alert.runModal() == .alertSecondButtonReturn
-            addLog(approved ? .dim : .warn, approved ? "已确认：\(what)" : "已取消：\(what)")
-            restore(previous)
-            return approved
-        }
-    }
-
-    nonisolated func ask(_ question: String) async -> String? {
-        await MainActor.run {
-            let previous = NSWorkspace.shared.frontmostApplication
-            NSApp.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
-            alert.messageText = "DeepDive 想问你"
-            alert.informativeText = question + "\n\n⚠️ 这个问题是模型写的，你的回答会发给模型服务商。不要在这里输入密码、验证码或其他机密信息。"
-            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-            alert.accessoryView = field
-            alert.addButton(withTitle: "回答")
-            alert.addButton(withTitle: "跳过")
-            alert.window.initialFirstResponder = field
-            let answered = alert.runModal() == .alertFirstButtonReturn
-            restore(previous)
-            return answered ? field.stringValue : nil
-        }
-    }
-
-    private func restore(_ app: NSRunningApplication?) {
-        if let app, app.processIdentifier != getpid() {
-            app.activate()
-        } else {
-            NSApp.deactivate()
-        }
-    }
-}
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
         VStack(spacing: 0) {
-            if !model.trusted {
-                HStack {
-                    Text("需要“辅助功能”权限：在设置里给 DeepDive 打勾。")
-                    Spacer()
-                    Button("打开设置") { model.openAccessibilitySettings() }
-                }
-                .padding(10)
-                .background(Color.yellow.opacity(0.25))
-            }
-
+            Header(model: model)
+            Divider()
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(model.entries) { entry in
-                            Text(entry.text)
-                                .font(.system(size: 12, design: entry.kind == .info ? .monospaced : .default))
-                                .foregroundStyle(color(entry.kind))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(entry.id)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if model.setup.contains(where: { !$0.ok }) {
+                            SetupCard(model: model)
+                        }
+                        if model.entries.isEmpty {
+                            EmptyState(model: model)
+                        } else {
+                            ForEach(model.entries) { entry in
+                                EntryRow(entry: entry).id(entry.id)
+                            }
+                        }
+                        if model.running {
+                            WorkingRow(hud: model.hud).id("working")
                         }
                     }
-                    .padding(10)
+                    .padding(14)
                 }
                 .onChange(of: model.entries.count) {
-                    if let last = model.entries.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        if model.running { proxy.scrollTo("working", anchor: .bottom) }
+                        else if let last = model.entries.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
                 }
             }
-
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.5))
             Divider()
-            HStack(spacing: 8) {
-                TextField(model.running ? "正在执行…" : "告诉 DeepDive 要做什么，回车执行", text: $model.input)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(model.running)
-                    .onSubmit { model.submit() }
-                if model.running {
-                    Button("停止") { model.stop() }.keyboardShortcut(.cancelAction)
-                } else {
-                    Button("执行") { model.submit() }.disabled(model.input.isEmpty || !model.trusted)
-                }
-            }
-            .padding(10)
-            HStack {
-                Text(model.statusLine)
-                Spacer()
-                Button("读取当前窗口") { model.dumpScreen() }.buttonStyle(.link).disabled(model.running)
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding([.horizontal, .bottom], 10)
+            Composer(model: model)
         }
-        .onAppear { model.onAppear() }
+        .frame(minWidth: 480, minHeight: 440)
+    }
+}
+
+// MARK: - Header
+
+private struct Header: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            StatusDot(activity: model.activity)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(statusText).font(.system(size: 13, weight: .semibold))
+                Text(model.modelName).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            if model.voice.enabled {
+                Menu {
+                    Picker("识别语言", selection: $model.language) {
+                        ForEach(VoiceSettings.languageChoices, id: \.id) { choice in
+                            Text(choice.name).tag(choice.id)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(VoiceSettings.languageName(model.language), systemImage: "globe")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("语音识别的语言")
+            }
+            Menu {
+                Button("读取当前窗口（调试）") { model.dumpScreen() }.disabled(model.running || !model.trusted)
+                Button("清空对话") { model.clearConversation() }.disabled(model.running || model.entries.isEmpty)
+                Divider()
+                Button("打开日志文件夹") { NSWorkspace.shared.activateFileViewerSelecting([FileLog.url]) }
+                Button("打开配置文件夹") { NSWorkspace.shared.open(Config.file.deletingLastPathComponent()) }
+                Divider()
+                Text("DeepDive \(DeepDive.version)")
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
-    private func color(_ kind: LogKind) -> Color {
-        switch kind {
-        case .user: .primary
-        case .info: .primary
-        case .dim: .secondary
-        case .action: .blue
-        case .warn: .orange
-        case .error: .red
-        case .success: .green
+    private var statusText: String {
+        switch model.activity {
+        case .setupNeeded: "需要完成设置"
+        case .listening: "正在听…"
+        case .working: "执行中"
+        case .ready: model.voice.talkKey == .off ? "就绪" : "就绪 · 按住\(model.voice.talkKeyName) 说话"
         }
     }
 }
 
+struct StatusDot: View {
+    var activity: Activity
+    @State private var pulse = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 10, height: 10)
+            .overlay(Circle().stroke(color.opacity(0.5), lineWidth: 6).scaleEffect(pulse ? 1.6 : 1).opacity(pulse ? 0 : 0.8))
+            .onAppear { pulse = true }
+            .animation(animated ? .easeOut(duration: 1.1).repeatForever(autoreverses: false) : .default, value: pulse)
+    }
+
+    private var animated: Bool { activity == .listening || activity == .working }
+
+    private var color: Color {
+        switch activity {
+        case .setupNeeded: .orange
+        case .ready: .green
+        case .listening: .red
+        case .working: .blue
+        }
+    }
+}
+
+// MARK: - Setup checklist
+
+private struct SetupCard: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(title, systemImage: "checklist")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                let done = model.setup.filter(\.ok).count
+                Text("已完成 \(done)/\(model.setup.count)").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            ForEach(model.setup.filter { !$0.ok }) { item in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: item.ok ? "checkmark.circle.fill" : (item.required ? "exclamationmark.circle.fill" : "circle.dashed"))
+                        .foregroundStyle(item.ok ? .green : (item.required ? .orange : .secondary))
+                        .font(.system(size: 15))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).font(.system(size: 12, weight: .medium))
+                        Text(item.detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    if let action = item.action {
+                        Button(action) { model.fix(item.kind) }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                            .tint(item.required ? .orange : .accentColor)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(model.activity == .setupNeeded ? 0.1 : 0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.orange.opacity(0.25)))
+    }
+
+    private var title: String {
+        model.activity == .setupNeeded ? "开始之前，还差几步" : "语音和截图还差几步（可选）"
+    }
+}
+
+// MARK: - Empty state
+
+private struct EmptyState: View {
+    @ObservedObject var model: AppModel
+    private let examples = [
+        "打开备忘录，新建一条笔记，写上：明天买牛奶",
+        "在 Safari 里搜索 DeepSeek",
+        "打开日历，看看明天有什么安排",
+    ]
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: model.voice.enabled ? "waveform.circle.fill" : "text.bubble.fill")
+                .font(.system(size: 54))
+                .foregroundStyle(.tint)
+                .padding(.top, 18)
+            VStack(spacing: 6) {
+                Text("说一句，Mac 帮你做完").font(.system(size: 18, weight: .semibold))
+                Text(howTo).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            if model.voice.talkKey != .off {
+                HStack(spacing: 6) {
+                    KeyCap(model.voice.talkKey == .rightCommand ? "右 ⌘" : "右 ⌥")
+                    Text("按住说话，松开执行").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("·").foregroundStyle(.tertiary)
+                    KeyCap("⌃⌥Esc")
+                    Text("停止").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+            VStack(spacing: 6) {
+                Text("试试这些").font(.system(size: 11)).foregroundStyle(.tertiary)
+                ForEach(examples, id: \.self) { example in
+                    Button { model.input = example } label: {
+                        Text(example).font(.system(size: 12)).padding(.horizontal, 10).padding(.vertical, 5)
+                    }
+                    .buttonStyle(.plain)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.1)))
+                }
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 10)
+    }
+
+    private var howTo: String {
+        if model.voice.talkKey != .off {
+            return "在任何应用里按住\(model.voice.talkKeyName) 说出任务，或者在下面输入。\nDeepDive 会读取最前方的窗口，替你点击和输入。"
+        }
+        return "在下面输入任务。DeepDive 会读取最前方的窗口，替你点击和输入。"
+    }
+}
+
+struct KeyCap: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.2)))
+    }
+}
+
+// MARK: - Conversation
+
+private struct EntryRow: View {
+    let entry: LogEntry
+
+    var body: some View {
+        switch entry.kind {
+        case .user:
+            HStack {
+                Spacer(minLength: 60)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if entry.viaVoice { Image(systemName: "mic.fill").font(.system(size: 10)) }
+                    Text(entry.text).textSelection(.enabled)
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor))
+            }
+            .padding(.top, 6)
+        case .action:
+            line(icon: "arrow.turn.down.right", color: .blue, text: entry.text)
+        case .success:
+            card(icon: "checkmark.circle.fill", color: .green, text: entry.text)
+        case .error:
+            card(icon: "xmark.octagon.fill", color: .red, text: entry.text)
+        case .warn:
+            if entry.text.hasPrefix("🔒") {
+                line(icon: "lock.fill", color: .orange, text: entry.text.dropFirst().trimmingCharacters(in: .whitespaces))
+            } else {
+                line(icon: "exclamationmark.triangle", color: .orange, text: entry.text)
+            }
+        case .info:
+            Text(entry.text)
+                .font(.system(size: 11, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+        case .dim, .thinking, .timing:
+            Text(entry.text)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .padding(.leading, 22)
+        }
+    }
+
+    private func line(icon: String, color: Color, text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(color).font(.system(size: 11, weight: .semibold)).frame(width: 14)
+            Text(text).font(.system(size: 12)).textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func card(icon: String, color: Color, text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(color).font(.system(size: 14))
+            Text(text).font(.system(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(color.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(color.opacity(0.2)))
+    }
+}
+
+private struct WorkingRow: View {
+    let hud: HUDState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
+            Spacer()
+            KeyCap("⌃⌥Esc")
+            Text("停止").font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .padding(.leading, 2)
+    }
+
+    private var text: String {
+        switch hud {
+        case .acting(let s): s
+        case .waiting(let s): s
+        default: "思考中…"
+        }
+    }
+}
+
+// MARK: - Composer
+
+private struct Composer: View {
+    @ObservedObject var model: AppModel
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if model.voice.enabled {
+                MicButton(model: model)
+            }
+            TextField(placeholder, text: $model.input)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($focused)
+                .focusEffectDisabled()
+                .onSubmit { model.submit() }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                .background(Capsule().strokeBorder(Color.primary.opacity(focused ? 0.25 : 0.1)))
+            if model.running && model.input.isEmpty {
+                Button { model.stop() } label: {
+                    Image(systemName: "stop.circle.fill").font(.system(size: 28)).foregroundStyle(.red)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .help("停止（⌃⌥Esc）")
+            } else {
+                Button { model.submit() } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(model.input.isEmpty || !model.canRun ? Color.secondary.opacity(0.5) : Color.accentColor)
+                .disabled(model.input.isEmpty || !model.canRun)
+                .help(model.running ? "打断当前任务，改做这条" : "执行（回车）")
+            }
+        }
+        .padding(12)
+        .onAppear { focused = true }
+    }
+
+    private var placeholder: String {
+        if model.running { return "输入新指令可以打断当前任务…" }
+        return "告诉 DeepDive 要做什么，回车执行"
+    }
+}
+
+private struct MicButton: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Button { model.toggleListening() } label: {
+            ZStack {
+                Circle()
+                    .fill(model.listening ? Color.red : Color.accentColor.opacity(model.voiceReady ? 1 : 0.35))
+                    .frame(width: 34, height: 34)
+                if model.listening {
+                    Circle()
+                        .stroke(Color.red.opacity(0.35), lineWidth: 4)
+                        .frame(width: 34 + 16 * CGFloat(model.level), height: 34 + 16 * CGFloat(model.level))
+                        .animation(.easeOut(duration: 0.08), value: model.level)
+                }
+                Image(systemName: model.listening ? "arrow.up" : "mic.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.canRun)
+        .help(help)
+    }
+
+    private var help: String {
+        if model.listening { return "点一下执行" }
+        let key = model.voice.talkKey == .off ? "" : "；也可以在任何应用里按住\(model.voice.talkKeyName) 说话"
+        return "点一下开始说话，再点一下执行" + key
+    }
+}
+
+// MARK: - Menu bar
+
+struct MenuBarContent: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text(status)
+        Divider()
+        if model.voice.enabled {
+            Button(model.listening ? "执行刚才说的" : "开始说话") { model.toggleListening() }
+                .disabled(!model.canRun)
+        }
+        Button("停止任务") { model.stop() }
+            .disabled(!model.running)
+        Divider()
+        Button("打开 DeepDive 窗口") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        Button("退出 DeepDive") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+
+    private var status: String {
+        switch model.activity {
+        case .setupNeeded: "需要完成设置"
+        case .listening: "正在听…"
+        case .working: "执行中…"
+        case .ready: model.voice.talkKey == .off ? "就绪" : "就绪：按住\(model.voice.talkKeyName) 说话"
+        }
+    }
+}
+
+extension Activity {
+    var menuBarSymbol: String {
+        switch self {
+        case .setupNeeded: "exclamationmark.circle"
+        case .ready: "waveform"
+        case .listening: "mic.fill"
+        case .working: "bolt.fill"
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Closing the window keeps DeepDive in the menu bar, so the talk key keeps working.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
 struct DeepDiveApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
 
     var body: some Scene {
         Window("DeepDive", id: "main") {
             ContentView(model: model)
-                .frame(minWidth: 460, minHeight: 360)
         }
-        .defaultSize(width: 520, height: 520)
+        .defaultSize(width: 540, height: 620)
+
+        MenuBarExtra {
+            MenuBarContent(model: model)
+        } label: {
+            Image(systemName: model.activity.menuBarSymbol)
+        }
     }
 }

@@ -16,14 +16,19 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `Input.swift` | Synthesized mouse and keyboard events |
 | `Policy.swift` | Blocklist, credential redaction, risky-action detection |
 | `LLMClient.swift` | OpenAI-compatible chat client and configuration |
-| `AppUI.swift` | SwiftUI window, confirmations, log |
+| `AppModel.swift` | App state: running tasks, interrupts, voice, confirmations, the log |
+| `AppUI.swift` | SwiftUI window and menu bar |
+| `HUD.swift` | The floating status bar |
+| `Setup.swift` | Permission checklist and the buttons that fix each item |
 | `Screenshot.swift` | ScreenCaptureKit screenshots of the frontmost window only |
-| `Stopper.swift` | Global stop hotkey |
+| `Stopper.swift` | Global keys: stop hotkey and hold-to-talk |
+| `Voice.swift` | On-device speech recognition, spoken feedback, the listening panel |
 
 ## Development
 
 ```bash
 swift test                    # unit tests (no permissions needed)
+DEEPDIVE_SNAPSHOTS=/tmp/deepdive-ui swift test --filter SnapshotTests   # render the UI to PNGs for review
 ./scripts/build-app.sh        # build and sign build/DeepDive.app
 open build/DeepDive.app
 ```

@@ -1,0 +1,370 @@
+import AppKit
+import AVFoundation
+import Speech
+
+/// Voice settings from ~/.config/deepdive/config.
+struct VoiceSettings: Equatable {
+    enum TalkKey: String {
+        case rightOption = "right_option"
+        case rightCommand = "right_command"
+        case off
+    }
+
+    enum SpeakMode: String {
+        /// Speak only for tasks that were started by voice.
+        case auto
+        case on
+        case off
+    }
+
+    var enabled: Bool
+    var talkKey: TalkKey
+    /// Speech recognition locale, such as zh-CN or en-US.
+    var language: String
+    var speak: SpeakMode
+
+    var chinese: Bool { language.lowercased().hasPrefix("zh") }
+
+    /// The language picked in the app window; it takes precedence over the config file.
+    static let languageDefaultsKey = "voiceLanguage"
+
+    static func load() -> VoiceSettings {
+        let supported = Set(SFSpeechRecognizer.supportedLocales().map { $0.identifier.replacingOccurrences(of: "_", with: "-") })
+        return from(Config.values(), preferredLanguages: Locale.preferredLanguages, supported: supported,
+                    picked: UserDefaults.standard.string(forKey: languageDefaultsKey))
+    }
+
+    static func from(_ values: [String: String], preferredLanguages: [String], supported: Set<String> = [], picked: String? = nil) -> VoiceSettings {
+        let enabled = values["DEEPDIVE_VOICE"].map { !["0", "false", "no", "off"].contains($0.lowercased()) } ?? true
+        let key = values["DEEPDIVE_TALK_KEY"].flatMap { TalkKey(rawValue: $0.lowercased()) } ?? .rightOption
+        let speak = values["DEEPDIVE_SPEAK"].flatMap { SpeakMode(rawValue: $0.lowercased()) } ?? .auto
+        let language = picked ?? values["DEEPDIVE_VOICE_LANG"] ?? defaultLanguage(preferredLanguages, supported: supported)
+        return VoiceSettings(enabled: enabled, talkKey: enabled ? key : .off, language: language, speak: enabled ? speak : .off)
+    }
+
+    /// Picks a recognition locale from the system's preferred languages.
+    static func defaultLanguage(_ preferred: [String], supported: Set<String> = []) -> String {
+        guard let first = preferred.first?.replacingOccurrences(of: "_", with: "-") else { return "en-US" }
+        let lower = first.lowercased()
+        if lower.hasPrefix("zh") {
+            if lower.contains("hk") { return "zh-HK" }
+            if lower.contains("hant") || lower.contains("tw") { return "zh-TW" }
+            return "zh-CN"
+        }
+        if lower.hasPrefix("en") {
+            for region in ["GB", "AU", "CA", "IN"] where lower.hasSuffix("-" + region.lowercased()) {
+                return "en-" + region
+            }
+            return "en-US"
+        }
+        // Other languages: use the system identifier if recognition supports it, else a supported locale of
+        // the same language ("fr" → "fr-FR"), else the identifier as is (start() then explains how to change it).
+        if supported.contains(first) { return first }
+        let language = first.split(separator: "-").first.map(String.init) ?? first
+        let sameLanguage = supported.filter { $0.hasPrefix(language + "-") }
+        if sameLanguage.contains(language + "-" + language.uppercased()) { return language + "-" + language.uppercased() }
+        if let match = sameLanguage.sorted().first { return match }
+        return first
+    }
+
+    /// Languages offered in the picker.
+    static let languageChoices: [(id: String, name: String)] = [
+        ("zh-CN", "中文（普通话）"), ("zh-TW", "中文（台湾）"), ("zh-HK", "粤语"), ("en-US", "English (US)"), ("en-GB", "English (UK)"),
+    ]
+
+    static func languageName(_ id: String) -> String {
+        languageChoices.first { $0.id == id }?.name ?? id
+    }
+
+    var talkKeyName: String {
+        switch talkKey {
+        case .rightOption: "右 Option"
+        case .rightCommand: "右 Command"
+        case .off: ""
+        }
+    }
+}
+
+/// Turns hold-to-talk key presses into begin / end / cancel events.
+///
+/// The key is a modifier, so holding it types nothing into the app in front. Pressing any other key while
+/// it is held means the user is typing a shortcut, so the recording is cancelled; so is a short tap.
+struct TalkKeyDetector {
+    /// `tap`: released too quickly to be speech, with nothing else pressed (the user may not know to hold it).
+    enum Event: Equatable { case begin, end, cancel, tap }
+
+    let keyCode: Int64
+    /// Device-dependent flag bit of this physical key (NX_DEVICERALTKEYMASK, NX_DEVICERCMDKEYMASK).
+    let deviceMask: UInt64
+    var minHold: TimeInterval = 0.3
+    private(set) var downAt: TimeInterval?
+
+    init?(_ key: VoiceSettings.TalkKey) {
+        switch key {
+        case .rightOption: keyCode = 61; deviceMask = 0x40
+        case .rightCommand: keyCode = 54; deviceMask = 0x10
+        case .off: return nil
+        }
+    }
+
+    private static let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn]
+
+    mutating func flagsChanged(keyCode code: Int64, flags: CGEventFlags, time: TimeInterval) -> Event? {
+        let held = flags.rawValue & deviceMask != 0
+        if code == keyCode {
+            if held, downAt == nil {
+                // Only start when this is the only modifier down.
+                let own: CGEventFlags = keyCode == 61 ? .maskAlternate : .maskCommand
+                guard flags.intersection(Self.modifiers).subtracting(own).isEmpty else { return nil }
+                downAt = time
+                return .begin
+            }
+            if !held, let start = downAt {
+                downAt = nil
+                return time - start >= minHold ? .end : .tap
+            }
+            return nil
+        }
+        // Another modifier went down while talking: it's a shortcut, not speech.
+        if downAt != nil, !flags.intersection(Self.modifiers).subtracting(keyCode == 61 ? .maskAlternate : .maskCommand).isEmpty {
+            downAt = nil
+            return .cancel
+        }
+        return nil
+    }
+
+    mutating func keyDown() -> Event? {
+        otherInput()
+    }
+
+    /// Any other key, mouse click or scroll while the key is held cancels the recording.
+    mutating func otherInput() -> Event? {
+        guard downAt != nil else { return nil }
+        downAt = nil
+        return .cancel
+    }
+}
+
+/// On-device speech recognition. Audio never leaves the Mac: recognition is refused when no on-device model exists.
+@MainActor
+final class SpeechInput {
+    enum Failure: LocalizedError {
+        case unsupported(String)
+        case noOnDeviceModel(String)
+        case noMicrophone
+
+        var errorDescription: String? {
+            switch self {
+            case .unsupported(let lang):
+                "系统不支持 \(lang) 的语音识别。可以在配置文件里用 DEEPDIVE_VOICE_LANG 换一种语言，例如 zh-CN 或 en-US。"
+            case .noOnDeviceModel(let lang):
+                "这台 Mac 还没有 \(lang) 的离线语音识别模型。请在 系统设置 → 键盘 → 听写 里打开听写并选择这个语言，等模型下载完再试。DeepDive 只用本机识别，不会把录音发到网上。"
+            case .noMicrophone:
+                "没有找到可用的麦克风。"
+            }
+        }
+
+        /// A short version for the status bar.
+        var short: String {
+            switch self {
+            case .unsupported(let lang): "系统不支持 \(VoiceSettings.languageName(lang)) 语音识别"
+            case .noOnDeviceModel(let lang): "还没有\(VoiceSettings.languageName(lang))离线识别模型"
+            case .noMicrophone: "没有找到麦克风"
+            }
+        }
+    }
+
+    /// A fresh engine per recording, so a changed input device (AirPods, USB mic) never meets a stale format.
+    private var engine: AVAudioEngine?
+    private var recognizer: SFSpeechRecognizer?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var recognition: SFSpeechRecognitionTask?
+    private var transcript = ""
+    /// Recognition already ended (final result, error or time limit), so finish() need not wait.
+    private var ended = false
+    private var waiter: CheckedContinuation<String, Never>?
+    /// Incremented per recording, so late callbacks from an earlier one are ignored.
+    private var session = 0
+
+    /// Asks for speech recognition and microphone access. Returns an error message, or nil when both are granted.
+    enum Availability: Equatable { case ready, noOnDeviceModel, unsupported }
+
+    /// Whether this Mac can recognize the language on-device. Needs no permission.
+    nonisolated static func availability(_ language: String) -> Availability {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)) else { return .unsupported }
+        return recognizer.supportsOnDeviceRecognition ? .ready : .noOnDeviceModel
+    }
+
+    nonisolated static func authorize() async -> String? {
+        var speech = SFSpeechRecognizer.authorizationStatus()
+        if speech == .notDetermined {
+            speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+        }
+        guard speech == .authorized else {
+            return "没有语音识别权限。请在 系统设置 → 隐私与安全性 → 语音识别 里允许 DeepDive。"
+        }
+        var mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            mic = await AVCaptureDevice.requestAccess(for: .audio)
+        }
+        guard mic else {
+            return "没有麦克风权限。请在 系统设置 → 隐私与安全性 → 麦克风 里允许 DeepDive。"
+        }
+        return nil
+    }
+
+    /// `onLevel` receives the input loudness, 0...1, about 40 times a second.
+    func start(language: String, onPartial: @escaping @MainActor (String) -> Void,
+               onLevel: @escaping @MainActor (Float) -> Void = { _ in }) throws {
+        cancel()
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.isAvailable else {
+            throw Failure.unsupported(language)
+        }
+        guard recognizer.supportsOnDeviceRecognition else { throw Failure.noOnDeviceModel(language) }
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.addsPunctuation = true
+
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw Failure.noMicrophone }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
+            let level = Self.level(of: buffer)
+            Task { @MainActor in onLevel(level) }
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            throw error
+        }
+
+        self.engine = engine
+        self.recognizer = recognizer
+        self.request = request
+        transcript = ""
+        ended = false
+        let id = session
+        recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            let text = result?.bestTranscription.formattedString
+            let done = (result?.isFinal ?? false) || error != nil
+            Task { @MainActor in
+                guard let self, self.session == id else { return }
+                if let text {
+                    self.transcript = text
+                    onPartial(text)
+                }
+                if done {
+                    self.ended = true
+                    self.deliver()
+                }
+            }
+        }
+    }
+
+    /// Loudness of a buffer mapped from -50...-10 dBFS to 0...1.
+    nonisolated static func level(of buffer: AVAudioPCMBuffer) -> Float {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+        let n = Int(buffer.frameLength)
+        var sum: Float = 0
+        for i in 0..<n { sum += samples[i] * samples[i] }
+        return loudness(rms: (sum / Float(n)).squareRoot())
+    }
+
+    nonisolated static func loudness(rms: Float) -> Float {
+        let db = 20 * log10(max(rms, 1e-6))
+        return min(1, max(0, (db + 50) / 40))
+    }
+
+    /// Stops recording and returns the final transcript (waits at most 2 seconds for it).
+    func finish() async -> String {
+        guard recognition != nil else { return transcript }
+        stopAudio()
+        request?.endAudio()
+        if !ended {
+            let id = session
+            _ = await withCheckedContinuation { (c: CheckedContinuation<String, Never>) in
+                waiter = c
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if self.session == id { self.deliver() }
+                }
+            }
+        }
+        let text = transcript
+        endSession()
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func cancel() {
+        stopAudio()
+        endSession()
+        deliver()
+    }
+
+    private func endSession() {
+        recognition?.cancel()
+        recognition = nil
+        request = nil
+        recognizer = nil
+        session += 1
+    }
+
+    private func deliver() {
+        let w = waiter
+        waiter = nil
+        w?.resume(returning: transcript)
+    }
+
+    private func stopAudio() {
+        guard let engine else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        self.engine = nil
+    }
+}
+
+/// Short spoken status lines. Only fixed phrases are spoken, never screen content or typed text.
+@MainActor
+final class Speaker {
+    enum Phrase: CaseIterable {
+        case ok, done, stopped, failed, outOfSteps, needConfirm, question, notHeard
+    }
+
+    private let synth = AVSpeechSynthesizer()
+    private let chinese: Bool
+
+    init(chinese: Bool) {
+        self.chinese = chinese
+    }
+
+    func say(_ phrase: Phrase) {
+        synth.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: Self.text(phrase, chinese: chinese))
+        utterance.voice = AVSpeechSynthesisVoice(language: chinese ? "zh-CN" : "en-US")
+        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * 1.1)
+        synth.speak(utterance)
+    }
+
+    func stop() {
+        synth.stopSpeaking(at: .immediate)
+    }
+
+    nonisolated static func text(_ phrase: Phrase, chinese: Bool) -> String {
+        switch phrase {
+        case .ok: chinese ? "好的" : "On it"
+        case .done: chinese ? "完成了" : "Done"
+        case .stopped: chinese ? "已停止" : "Stopped"
+        case .failed: chinese ? "出错了，请看窗口" : "Something went wrong, see the window"
+        case .outOfSteps: chinese ? "步数用完了，先停在这里" : "Out of steps, stopping here"
+        case .needConfirm: chinese ? "需要你确认" : "Please confirm"
+        case .question: chinese ? "我有个问题" : "I have a question"
+        case .notHeard: chinese ? "没听清，请再说一次" : "Sorry, I didn't catch that"
+        }
+    }
+}

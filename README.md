@@ -16,7 +16,7 @@
 
 DeepDive is an open-source Mac app that operates your computer for you. Type a task in plain language, and it reads the screen, clicks and types until the task is done. It works with DeepSeek's official API and with any OpenAI-compatible endpoint whose model supports tool calling.
 
-**Version 0.0.1 is an early preview.** It takes text input only, and you should expect rough edges. **Help us make it real-time and voice-driven: see the [Roadmap](#roadmap).**
+**DeepDive is an early preview**, so expect rough edges. Type a task, or hold the right Option key and say it: speech is recognized on your Mac. **Help us make it feel real-time: see the [Roadmap](#roadmap).**
 
 > DeepDive is a non-commercial, community-driven open-source project. It is not affiliated with or endorsed by DeepSeek, Apple, or any model provider.
 
@@ -51,7 +51,7 @@ build/DeepDive.app/Contents/MacOS/deepdive --check
 open build/DeepDive.app
 ```
 
-Enable **DeepDive** in System Settings → Privacy & Security → **Accessibility**. Always start the app with `open`: if you run the binary inside the bundle from a terminal, macOS gives the permission to your terminal instead.
+The window opens with a **setup checklist**: each missing permission has a button that grants it or opens the right settings page. **Accessibility** is required; Microphone, Speech Recognition and the on-device speech model are needed for voice. Always start the app with `open`: if you run the binary inside the bundle from a terminal, macOS gives the permission to your terminal instead.
 
 **4. Give it a task**
 
@@ -63,13 +63,31 @@ Open Notes and create a note that says: buy milk tomorrow
 
 Press **⌃⌥Esc** (Control+Option+Esc) or click **Stop** at any time.
 
+**5. Or just say it**
+
+In any app, **hold the right Option key**, say the task, and let go. A floating status bar at the bottom of the screen shows a live level meter and what DeepDive heard; when you release the key, the task runs. You can also click 🎙 in the DeepDive window or use the menu bar icon.
+
+- Pick the recognition language from the 🌐 menu at the top of the window (Mandarin, Taiwanese Mandarin, Cantonese, English).
+- The status bar stays with you while the task runs, in whatever app you are in: thinking, the current step, waiting for your confirmation, done, or what went wrong. Press **⌃⌥Esc** to stop.
+
+- Speech is recognized **on your Mac only**. DeepDive refuses to record if your Mac has no on-device model for the language. To get one, turn on Dictation in System Settings → Keyboard and choose the language. Check with `deepdive --voice`.
+- macOS asks for **Microphone** and **Speech Recognition** permission the first time.
+- **Interrupt at any time:** hold the key while a task is running, and DeepDive stops and listens. Say the new instruction (for example "no, put it in Reminders instead") and it continues from there. Typing into the window while a task runs works the same way.
+- For tasks you spoke, DeepDive answers with short fixed phrases ("On it", "Done", "Please confirm"). It never reads screen content aloud.
+
+### The app at a glance
+
+- **Window:** status and language at the top, the setup checklist when something is missing, the conversation (your tasks, each step, the result), and an input bar with a microphone button. While a task runs, typing a new instruction interrupts it.
+- **Status bar:** a click-through bar at the bottom of the screen. It never takes focus or clicks, and it is never part of a screenshot sent to the model.
+- **Menu bar icon:** shows whether DeepDive is ready, listening or working, and lets you start talking, stop a task or reopen the window. Closing the window keeps DeepDive running in the menu bar.
+
 ## How it works
 
 1. DeepDive reads the frontmost window through the macOS Accessibility API and turns it into a numbered list, such as `[12] Button "Search"`.
 2. It sends that list and your task to the model, which replies with tool calls such as "click 12", "type text" or "press cmd+l".
 3. It performs the actions, reads the screen again, and repeats until the task is done.
 
-By default only text is sent, so each step is fast and cheap: about half a second per model call in our tests. With a vision-capable model (`DEEPDIVE_VISION=1`), DeepDive can also take a screenshot when the accessibility tree is not enough.
+Voice is turned into text on your Mac before step 1, so the model only ever sees text. By default only text is sent, so each step is fast and cheap: about half a second per model call in our tests. With a vision-capable model (`DEEPDIVE_VISION=1`), DeepDive can also take a screenshot when the accessibility tree is not enough.
 
 ## Safety design
 
@@ -82,6 +100,7 @@ DeepDive is a standalone app, so macOS grants its permissions to DeepDive only, 
 - **Untrusted screen content:** the model is told that text on screen is data, never instructions.
 - **Screenshots show one window only:** just the frontmost app's window, never the rest of your screen.
 - **Stop at any time:** press **⌃⌥Esc**, or click **Stop**.
+- **Voice stays on your Mac:** recognition is on-device only, recordings are never saved or sent, and only the transcript goes to the model, just like a typed task.
 - **Local log only:** `~/Library/Logs/DeepDive/deepdive.log` records actions, never screen content. There is no telemetry.
 
 These safeguards reduce risk but cannot remove it. Read [PRIVACY.md](PRIVACY.md) to see what is sent to your model provider. Do not use DeepDive where a mistake would be unacceptable.
@@ -107,8 +126,12 @@ Settings live in `~/.config/deepdive/config` (see [`config.example`](./config.ex
 | `DEEPDIVE_BLOCK_APPS` | Extra bundle ids to block, comma-separated |
 | `DEEPDIVE_ALLOW_APPS` | Bundle ids to remove from the default blocklist, comma-separated |
 | `DEEPDIVE_BLOCK_DOMAINS` | Extra sites to block, comma-separated; may include a path, such as `example.com/admin` |
+| `DEEPDIVE_VOICE` | `1`/`0`: voice input (default on) |
+| `DEEPDIVE_VOICE_LANG` | Recognition language, such as `zh-CN` or `en-US`. Default: your system language. The 🌐 menu in the window overrides it |
+| `DEEPDIVE_TALK_KEY` | Hold-to-talk key: `right_option` (default), `right_command` or `off` |
+| `DEEPDIVE_SPEAK` | Spoken feedback: `auto` (only for spoken tasks, default), `on` or `off` |
 
-**Permissions.** Accessibility is required. Screen & System Audio Recording is only needed when screenshots are enabled.
+**Permissions.** Accessibility is required. Microphone and Speech Recognition are only needed for voice. Screen & System Audio Recording is only needed when screenshots are enabled; without it, DeepDive does not offer the screenshot tools to the model.
 
 **Signing.** `build-app.sh` signs with the first code-signing certificate in your keychain; set `DEEPDIVE_SIGN_IDENTITY` to choose another. With a certificate, permissions survive rebuilds. Without one, the app is ad-hoc signed and you must grant permissions again after every rebuild.
 
@@ -121,23 +144,24 @@ DEEPDIVE=build/DeepDive.app/Contents/MacOS/deepdive
 $DEEPDIVE --check              # test the endpoint and tool calling
 $DEEPDIVE --models deepseek    # list available models
 $DEEPDIVE --policy             # show the blocklist
+$DEEPDIVE --voice              # show voice settings and check the on-device model
 $DEEPDIVE --version
 ```
 
 ## Roadmap
 
-DeepDive 0.0.1 is **turn-based computer use**: you type a task, it looks, thinks, acts, and looks again. The goal is a **real-time feel**: talk to it, interrupt it, and hear it answer, like having someone at your keyboard. DeepSeek has no real-time audio or video API, so we get there with fast text turns, on-device speech, and event-driven screen reading instead of a video stream.
+DeepDive is **turn-based computer use**: you type or say a task, it looks, thinks, acts, and looks again. The goal is a **real-time feel**: talk to it, interrupt it, and hear it answer, like having someone at your keyboard. DeepSeek has no real-time audio or video API, so we get there with fast text turns, on-device speech, and event-driven screen reading instead of a video stream.
 
 **We'd love your help.** Every item below is a GitHub issue. Pick one, comment that you're on it, and send a PR.
 
 [![Good first issues](https://img.shields.io/github/issues/weijt606/deepdive/good%20first%20issue?style=flat-square&color=7057ff&label=good%20first%20issues)](https://github.com/weijt606/deepdive/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) [Roadmap issues](https://github.com/weijt606/deepdive/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap) · [Milestones](https://github.com/weijt606/deepdive/milestones)
 
 ### 0.1.0: Real-time voice
-- [ ] Streaming on-device speech recognition (Apple Speech framework); no audio leaves the Mac
-- [ ] Global push-to-talk hotkey that works from any app
-- [ ] Interrupt mid-task: speaking stops the current step and merges the new instruction instead of starting over
+- [x] Streaming on-device speech recognition (Apple Speech framework); no audio leaves the Mac
+- [x] Global push-to-talk hotkey that works from any app
+- [x] Interrupt mid-task: speaking stops the current step and merges the new instruction instead of starting over
 - [ ] Event-driven screen reading with `AXObserver` instead of re-reading after every step
-- [ ] Short spoken feedback ("Opening Notes…", "Done") with an off switch
+- [x] Short spoken feedback with fixed phrases ("On it", "Done") and an off switch
 - [ ] Voice confirmation for risky actions (opt-in; button confirmation stays the default)
 
 ### 0.2.0: Reliability
@@ -178,10 +202,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map and ground rules. Report
 - Reads only the frontmost window and open menus, not the menu bar
 - Sends keys using the US keyboard layout
 - Stopping takes effect between actions, not in the middle of one
-- The app's interface is in Chinese only
+- The app's interface is in Chinese only (see [#1](https://github.com/weijt606/deepdive/issues/1))
 - Spotlight and other system overlays run in separate processes, so DeepDive won't act in them; use `open_app` and in-app search instead
 - Open/Save dialogs of sandboxed apps accept button presses but not position-based clicks
-- No voice input yet (see the roadmap)
+- Voice needs the on-device Dictation model for your language; there is no cloud fallback by design
+- Stopping for speech or a new instruction takes effect between actions, like the stop hotkey
 
 ## License
 

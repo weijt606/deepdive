@@ -91,6 +91,7 @@ enum Tools {
         - Set risky=true on any action that sends or posts a message or email, submits a form, deletes, pays or purchases, changes account or security settings, or is otherwise hard to undo. The user will be asked to confirm it.
         - Never type passwords or other secrets; ask the user to do that part themselves.
         - Do only what the user asked. If the task is ambiguous, call ask_user.
+        - Tasks may come from speech recognition and can contain misheard words (homophones, wrong names). Read them for the most likely meaning; if a misheard word could lead to a risky or different action, call ask_user.
         - When done, call finish with a short summary in the user's language. If the task cannot be completed, call finish and explain why.
         """
     }
