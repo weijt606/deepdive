@@ -10,6 +10,7 @@ Real-time voice.
 - Short spoken feedback for spoken tasks, using fixed phrases only
 - New settings: `DEEPDIVE_VOICE`, `DEEPDIVE_VOICE_LANG`, `DEEPDIVE_TALK_KEY`, `DEEPDIVE_SPEAK`; new diagnostic `deepdive --voice`
 - The system prompt tells the model that tasks may contain speech-recognition errors
+- App icon, drawn by `scripts/make-icon.swift`
 - Redesigned app:
   - A floating status bar, visible in any app, shows listening (with a level meter and the live transcript), thinking, the current step, waiting for confirmation, done and errors
   - A setup checklist with one-click fixes for each permission and the on-device speech model
