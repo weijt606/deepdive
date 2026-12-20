@@ -6,14 +6,17 @@ final class InputController {
     static let marker: Int64 = 0x4450_4456  // "DPDV"
     private let source = CGEventSource(stateID: .hidSystemState)
 
-    private func post(_ event: CGEvent?) {
+    /// Mouse events start from the live modifier state; clear it so a held key (the talk key, say) never turns
+    /// DeepDive's click into an Option-click or Command-click.
+    private func post(_ event: CGEvent?, clearFlags: Bool = false) {
         guard let event else { return }
+        if clearFlags { event.flags = [] }
         event.setIntegerValueField(.eventSourceUserData, value: Self.marker)
         event.post(tap: .cghidEventTap)
     }
 
     func moveMouse(to p: CGPoint) {
-        post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
+        post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left), clearFlags: true)
     }
 
     func click(at p: CGPoint, double: Bool = false) {
@@ -24,9 +27,9 @@ final class InputController {
             let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)
             down?.setIntegerValueField(.mouseEventClickState, value: Int64(clickState))
             up?.setIntegerValueField(.mouseEventClickState, value: Int64(clickState))
-            post(down)
+            post(down, clearFlags: true)
             usleep(20_000)
-            post(up)
+            post(up, clearFlags: true)
             usleep(40_000)
         }
     }
@@ -36,7 +39,7 @@ final class InputController {
         usleep(30_000)
         for _ in 0..<max(1, steps) {
             if Task.isCancelled { throw CancellationError() }
-            post(CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0))
+            post(CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0), clearFlags: true)
             usleep(15_000)
         }
     }

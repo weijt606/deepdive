@@ -1,0 +1,93 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import deepdive
+
+/// Renders the window and the status bar in typical states to PNG files, for reviewing the UI without
+/// running the app. Skipped unless DEEPDIVE_SNAPSHOTS is set to an output folder:
+///   DEEPDIVE_SNAPSHOTS=/tmp/deepdive-ui swift test --filter SnapshotTests
+@Suite("UI snapshots", .enabled(if: ProcessInfo.processInfo.environment["DEEPDIVE_SNAPSHOTS"] != nil))
+@MainActor
+struct SnapshotTests {
+    let dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DEEPDIVE_SNAPSHOTS"] ?? "/dev/null")
+
+    static let allSet: [SetupItem] = [
+        SetupItem(kind: .apiKey, title: "API key", detail: "已配置", ok: true, required: true, action: nil),
+        SetupItem(kind: .accessibility, title: "辅助功能", detail: "已允许", ok: true, required: true, action: nil),
+    ]
+    static let voiceMissing: [SetupItem] = allSet + [
+        SetupItem(kind: .microphone, title: "麦克风", detail: "语音输入需要；只在你按住说话键时录音", ok: false, required: false, action: "允许"),
+        SetupItem(kind: .speech, title: "语音识别", detail: "已允许（只在本机识别）", ok: true, required: false, action: nil),
+        SetupItem(kind: .voiceModel, title: "中文（普通话） 离线识别模型", detail: "在 系统设置 → 键盘 → 听写 里打开听写，添加「中文（普通话）」，等模型下载完", ok: false, required: false, action: "打开听写设置"),
+    ]
+    static let needsAX: [SetupItem] = [
+        SetupItem(kind: .apiKey, title: "API key", detail: "已配置", ok: true, required: true, action: nil),
+        SetupItem(kind: .accessibility, title: "辅助功能", detail: "必需：用来读取窗口、点击和输入", ok: false, required: true, action: "去允许"),
+    ]
+
+    func render<V: View>(_ view: V, size: NSSize, name: String, dark: Bool = false) throws {
+        _ = NSApplication.shared
+        // Offscreen rendering does not draw the window background, so draw it in the view.
+        let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try #require(rep.representation(using: .png, properties: [:])).write(to: dir.appendingPathComponent(name + ".png"))
+    }
+
+    @Test func window() throws {
+        let size = NSSize(width: 540, height: 620)
+        let model = AppModel(preview: true)
+
+        model.preview(setup: Self.needsAX, trusted: false)
+        try render(ContentView(model: model), size: size, name: "1-setup-needed")
+
+        model.preview(setup: Self.voiceMissing)
+        try render(ContentView(model: model), size: size, name: "2-empty-voice-setup")
+
+        model.preview(setup: Self.allSet)
+        try render(ContentView(model: model), size: size, name: "3-empty-ready", dark: true)
+
+        let conversation = [
+            LogEntry(kind: .user, text: "打开备忘录，新建一条笔记，写上明天买牛奶", viaVoice: true),
+            LogEntry(kind: .action, text: "打开应用 Notes"),
+            LogEntry(kind: .action, text: "点击 [76] Button \"New Note\""),
+            LogEntry(kind: .action, text: "输入「明天买牛奶」"),
+            LogEntry(kind: .success, text: "已在备忘录里新建笔记，内容是「明天买牛奶」。"),
+            LogEntry(kind: .user, text: "在 Safari 里搜索 DeepSeek"),
+            LogEntry(kind: .warn, text: "🔒 应用 iTerm2 在黑名单里，内容不会发给模型。"),
+            LogEntry(kind: .action, text: "打开应用 Safari"),
+        ]
+        model.preview(entries: conversation, setup: Self.allSet, running: true, hud: .acting("点击 [12] TextField \"搜索或输入网站名称\""))
+        try render(ContentView(model: model), size: size, name: "4-conversation-running")
+
+        model.preview(entries: Array(conversation.prefix(5)), setup: Self.allSet, listening: true, hud: .listening("帮我把这条笔记"), level: 0.7)
+        try render(ContentView(model: model), size: size, name: "5-listening", dark: true)
+    }
+
+    @Test func statusBar() throws {
+        let model = AppModel(preview: true)
+        let states: [(String, HUDState, Float)] = [
+            ("listening", .listening("打开备忘录，新建一条笔记"), 0.8),
+            ("listening-empty", .listening(""), 0.2),
+            ("recognizing", .recognizing("打开备忘录，新建一条笔记"), 0),
+            ("thinking", .thinking, 0),
+            ("acting", .acting("点击 [76] Button \"New Note\""), 0),
+            ("waiting", .waiting("需要你确认：点击「发送」"), 0),
+            ("done", .done("已在备忘录里新建笔记，内容是「明天买牛奶」。"), 0),
+            ("failed", .failed("这台 Mac 还没有 zh-CN 的离线语音识别模型。请在 系统设置 → 键盘 → 听写 里打开听写"), 0),
+            ("hint", .hint("按住右 Option 不放，说完再松开"), 0),
+        ]
+        for (name, state, level) in states {
+            model.preview(hud: state, level: level)
+            try render(HUDView(model: model).background(Color(white: 0.85)), size: HUDController.size, name: "hud-" + name)
+        }
+    }
+}

@@ -1,4 +1,5 @@
 import AppKit
+import Speech
 import SwiftUI
 
 // The GUI app is the only part that operates the Mac; it must be started with `open DeepDive.app`
@@ -17,6 +18,7 @@ func usage() {
       deepdive --check            测试模型接口和工具调用
       deepdive --models [关键词]   列出接口上可用的模型
       deepdive --policy           查看黑名单
+      deepdive --voice            查看语音设置和本机识别模型
 
     配置文件：\(Config.file.path)
     """)
@@ -93,6 +95,22 @@ case "--policy":
     print("屏蔽的 bundle id 前缀：" + p.blockedBundlePrefixes.joined(separator: ", "))
     print("屏蔽的网站：\n  " + p.blockedDomains.joined(separator: "\n  "))
     print("\n在配置文件里用 DEEPDIVE_BLOCK_APPS / DEEPDIVE_ALLOW_APPS / DEEPDIVE_BLOCK_DOMAINS（逗号分隔）调整。")
+
+case "--voice":
+    let v = VoiceSettings.load()
+    print("语音：\(v.enabled ? "开" : "关")  识别语言：\(v.language)  按住说话键：\(v.talkKey.rawValue)  语音播报：\(v.speak.rawValue)")
+    if v.enabled {
+        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: v.language))
+        if recognizer == nil {
+            UI.error("系统不支持 \(v.language) 的语音识别。")
+            exit(1)
+        } else if recognizer?.supportsOnDeviceRecognition == true {
+            UI.success("本机离线识别可用，录音不会离开这台 Mac。")
+        } else {
+            UI.warn("还没有 \(v.language) 的离线识别模型：在 系统设置 → 键盘 → 听写 里打开听写并选择这个语言。")
+            exit(2)
+        }
+    }
 
 case nil where Bundle.main.bundleIdentifier != nil:
     DeepDiveApp.main()

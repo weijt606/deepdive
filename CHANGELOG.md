@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased (0.1.0)
+
+Real-time voice.
+
+- Hold the right Option key in any app to say a task; release to run it. A floating panel shows what was heard. The 🎙 button in the window works the same way
+- Speech is recognized on-device only (Apple Speech); recording is refused if no on-device model exists for the language
+- Interrupt a running task by speaking or typing: DeepDive stops and continues with the new instruction in the same conversation
+- Short spoken feedback for spoken tasks, using fixed phrases only
+- New settings: `DEEPDIVE_VOICE`, `DEEPDIVE_VOICE_LANG`, `DEEPDIVE_TALK_KEY`, `DEEPDIVE_SPEAK`; new diagnostic `deepdive --voice`
+- The system prompt tells the model that tasks may contain speech-recognition errors
+- App icon, drawn by `scripts/make-icon.swift`
+- Redesigned app:
+  - A floating status bar, visible in any app, shows listening (with a level meter and the live transcript), thinking, the current step, waiting for confirmation, done and errors
+  - A setup checklist with one-click fixes for each permission and the on-device speech model
+  - A recognition language picker
+  - A conversation view with task bubbles, step lines and result cards, an empty state with examples, and a microphone button with a level ring
+  - A menu bar icon; closing the window keeps DeepDive running
+  - A short tap of the talk key explains that it needs to be held
+- Screenshot tools are only offered to the model when Screen Recording is allowed
+
 ## 0.0.1 (2026-12-18)
 
 First public preview.

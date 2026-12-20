@@ -3,6 +3,8 @@ import ApplicationServices
 
 enum LogKind {
     case user, info, dim, action, warn, error, success
+    /// Progress signals for the status bar; written to the log file but not shown as chat lines.
+    case thinking, timing
 }
 
 /// Where the agent reports progress and asks the user for decisions.
@@ -10,6 +12,11 @@ protocol AgentHost: AnyObject {
     func log(_ kind: LogKind, _ text: String)
     func confirm(_ what: String) async -> Bool
     func ask(_ question: String) async -> String?
+}
+
+/// How a run ended.
+enum RunOutcome: Equatable {
+    case finished, stopped, failed, outOfSteps
 }
 
 /// The observe → decide → act loop.
@@ -25,7 +32,9 @@ final class Agent {
     private var screenMessageIndices: [Int] = []
     private var stripReasoning = false
     private var lastScreenshot: Screenshot?
-    private var vision: Bool { client.config.vision }
+    /// Screenshots need both the setting and the Screen Recording permission; without the permission the
+    /// screenshot tools are not offered at all, so the model doesn't waste steps on them.
+    private var vision: Bool { client.config.vision && CGPreflightScreenCaptureAccess() }
 
     init(client: LLMClient, policy: Policy, host: AgentHost?) {
         self.client = client
@@ -43,19 +52,28 @@ final class Agent {
 
     // MARK: - Loop
 
-    func run(task: String) async {
+    /// The user message that starts a task. An interrupting task tells the model the previous one was cut off.
+    static func taskMessage(_ task: String, interrupting: Bool) -> String {
+        guard interrupting else { return "Task: \(task)" }
+        return "Task: \(task)\n(The user interrupted the previous task with this new instruction. Follow it from the current screen; continue the previous task only if this instruction builds on it.)"
+    }
+
+    @discardableResult
+    func run(task: String, interrupting: Bool = false) async -> RunOutcome {
         if messages.count > 150 {
             reset()
             log(.dim, "（对话太长，已清空之前的上下文）")
         }
         lastScreenshot = nil
-        messages.append(["role": "user", "content": .string("Task: \(task)")])
+        // The permission may have changed since the last task.
+        messages[0] = ["role": "system", "content": .string(Tools.systemPrompt(vision: vision))]
+        messages.append(["role": "user", "content": .string(Self.taskMessage(task, interrupting: interrupting))])
         attachScreen(image: nil)
 
         for _ in 1...maxSteps {
             if Task.isCancelled { return stopped() }
 
-            log(.dim, "…思考中")
+            log(.thinking, "思考中")
             let started = Date()
             let reply: JSON
             do {
@@ -65,9 +83,9 @@ final class Agent {
                     return stopped()
                 }
                 log(.error, error.localizedDescription)
-                return
+                return .failed
             }
-            log(.dim, String(format: "  （模型用时 %.1fs）", Date().timeIntervalSince(started)))
+            log(.timing, String(format: "模型用时 %.1fs", Date().timeIntervalSince(started)))
 
             messages.append(cleaned(reply))
             if let text = reply["content"]?.string.map(Self.stripThinking), !text.isEmpty {
@@ -78,7 +96,7 @@ final class Agent {
             if calls.isEmpty {
                 // Model answered in plain text without a tool call: treat it as the end of the task.
                 log(.success, reply["content"]?.string.map(Self.stripThinking) ?? "完成")
-                return
+                return .finished
             }
 
             var finished = false
@@ -105,20 +123,22 @@ final class Agent {
                 messages.append(["role": "tool", "tool_call_id": .string(id), "content": .string(result)])
             }
 
-            if finished { return }
+            if finished { return .finished }
             if Task.isCancelled { return stopped() }
             try? await Task.sleep(nanoseconds: 350_000_000)  // let the UI settle
             attachScreen(image: image)
         }
         log(.warn, "已达到最多 \(maxSteps) 步，先停在这里。")
+        return .outOfSteps
     }
 
     private func log(_ kind: LogKind, _ text: String) {
         host?.log(kind, text)
     }
 
-    private func stopped() {
+    private func stopped() -> RunOutcome {
         log(.warn, "已停止。")
+        return .stopped
     }
 
     private func callModel() async throws -> JSON {

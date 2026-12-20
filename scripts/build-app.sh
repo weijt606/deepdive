@@ -15,6 +15,8 @@ BIN="$(swift build -c release --show-bin-path)/deepdive"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/deepdive"
+# The icon is drawn by scripts/make-icon.swift; rerun that after changing the design.
+cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -25,6 +27,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleName</key><string>DeepDive</string>
     <key>CFBundleDisplayName</key><string>DeepDive</string>
     <key>CFBundleExecutable</key><string>deepdive</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -32,16 +35,30 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSScreenCaptureUsageDescription</key><string>DeepDive 在你开启截图功能时，用截图让模型看清屏幕。</string>
+    <key>NSMicrophoneUsageDescription</key><string>DeepDive 在你按住说话键时录音，用本机语音识别把它转成文字。录音不会离开这台 Mac。</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>DeepDive 只用本机语音识别把你说的任务转成文字，不会把录音发到网上。</string>
+</dict>
+</plist>
+PLIST
+
+# Hardened runtime blocks the microphone unless the app declares it.
+ENTITLEMENTS="build/DeepDive.entitlements"
+cat > "$ENTITLEMENTS" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.device.audio-input</key><true/>
 </dict>
 </plist>
 PLIST
 
 IDENTITY="${DEEPDIVE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk 'NR==1 && $2 ~ /^[0-9A-F]{40}$/ {print $2}')}"
 if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
-    codesign --force --options runtime --timestamp=none --identifier "$BUNDLE_ID" --sign "$IDENTITY" "$APP"
+    codesign --force --options runtime --timestamp=none --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign "$IDENTITY" "$APP"
     echo "Signed with certificate."
 else
-    codesign --force --identifier "$BUNDLE_ID" --sign - "$APP"
+    codesign --force --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign - "$APP"
     echo "No signing certificate found: ad-hoc signed. You will need to re-grant Accessibility after every rebuild."
 fi
 codesign --verify --strict "$APP"
