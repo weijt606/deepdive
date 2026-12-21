@@ -257,7 +257,11 @@ final class Agent {
                 let what = "\(double ? "双击" : "点击") \(el.display)"
                 // A double-click in Finder opens the file, and a script or app there could run.
                 let opensFile = Self.frontmostIsFinder() && (double || Self.isOpenMenuItem(role: el.role, label: el.label))
-                try await approve(opensFile ? what + "（在访达里打开文件）" : what, risky: risky || opensFile || Policy.looksRisky(el.label))
+                // A menu item does what its shortcut does: judge it like that shortcut, and like the submenu it is in.
+                let menuRisk = el.role.contains("MenuItem") ? Self.menuItemRisk(el.element) : nil
+                var shown = opensFile ? what + "（在访达里打开文件）" : what
+                if let menuRisk { shown += "（\(menuRisk)）" }
+                try await approve(shown, risky: risky || opensFile || menuRisk != nil || Policy.looksRisky(el.label))
                 log(.action, what)
                 let text = try click(el, double: double)
                 // Following a link loads a new page, and opening a menu shows new items: look again first.
@@ -544,6 +548,68 @@ final class Agent {
     }
 
     /// A menu item that opens the selection, such as Finder's File → Open.
+    /// Why clicking this menu item needs confirmation, or nil: its shortcut is one that asks first
+    /// (⌘⌫, ⌘O in Finder, launcher keys), or it sits in an "Open With" or "Services" submenu.
+    static func menuItemRisk(_ item: AXUIElement) -> String? {
+        func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
+            var v: AnyObject?
+            return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+        }
+        if let combo = menuShortcut(
+            char: attr(item, "AXMenuItemCmdChar") as? String,
+            virtualKey: (attr(item, "AXMenuItemCmdVirtualKey") as? NSNumber)?.intValue,
+            glyph: (attr(item, "AXMenuItemCmdGlyph") as? NSNumber)?.intValue,
+            modifiers: (attr(item, "AXMenuItemCmdModifiers") as? NSNumber)?.intValue)
+        {
+            if isDestructiveCombo(combo) { return "相当于 \(combo)" }
+            if isLauncherCombo(combo) { return "相当于 \(combo)" }
+            if frontmostIsFinder(), isOpenCombo(combo) { return "在访达里打开文件" }
+        }
+        var titles: [String] = []
+        var el: AXUIElement? = item
+        for _ in 0..<8 {
+            guard let current = el, let parent = attr(current, kAXParentAttribute as String),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID()
+            else { break }
+            let p = parent as! AXUIElement
+            if let t = attr(p, kAXTitleAttribute as String) as? String { titles.append(t) }
+            el = p
+        }
+        if let sub = titles.first(where: isRiskySubmenu) { return "「\(sub)」菜单里的项目" }
+        return nil
+    }
+
+    /// Submenus whose items open files in other apps or run workflows (Quick Actions).
+    static func isRiskySubmenu(_ title: String) -> Bool {
+        let t = title.trimmingCharacters(in: .whitespaces).lowercased()
+        return ["open with", "打开方式", "services", "服务", "quick actions", "快速操作"].contains(t)
+    }
+
+    /// Rebuilds a menu item's keyboard shortcut ("cmd+delete") from its accessibility attributes.
+    /// Modifiers: bit 0 Shift, bit 1 Option, bit 2 Control, bit 3 set means no Command.
+    static func menuShortcut(char: String?, virtualKey: Int?, glyph: Int?, modifiers: Int?) -> String? {
+        let key: String
+        // Delete, arrows and the like come as control or private-use characters: use the key code for those.
+        if let c = char?.trimmingCharacters(in: .whitespaces), c.count == 1,
+           let u = c.unicodeScalars.first, u.value >= 0x21, u.value < 0x7F || (u.value >= 0xA0 && !(0xE000...0xF8FF).contains(u.value))
+        {
+            key = c.lowercased()
+        } else if let k = virtualKey, let named = [51: "delete", 117: "forwarddelete", 49: "space", 125: "down", 36: "return"][k] {
+            key = named
+        } else if let g = glyph, let named = [23: "delete", 10: "forwarddelete", 9: "space", 106: "down", 11: "return"][g] {
+            key = named
+        } else {
+            return nil
+        }
+        let m = modifiers ?? 0
+        var parts: [String] = []
+        if m & 8 == 0 { parts.append("cmd") }
+        if m & 4 != 0 { parts.append("ctrl") }
+        if m & 2 != 0 { parts.append("alt") }
+        if m & 1 != 0 { parts.append("shift") }
+        return (parts + [key]).joined(separator: "+")
+    }
+
     static func isOpenMenuItem(role: String, label: String) -> Bool {
         let l = label.lowercased()
         return role.contains("MenuItem") && (l.contains("open") || l.contains("打开"))

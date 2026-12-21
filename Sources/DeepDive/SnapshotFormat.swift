@@ -48,6 +48,13 @@ enum SnapshotFormat {
         let title: String
         var kind: String? = nil
         var hidden = false
+        /// The page check did not finish in time: listed without title or id, like a blocked one.
+        var unchecked = false
+    }
+
+    /// Menus whose items are page titles from the browsing history or bookmarks.
+    static func isPrivateMenu(_ title: String) -> Bool {
+        ["history", "bookmarks", "历史记录", "书签"].contains(title.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
     /// Short note for a window's subrole and state, e.g. "floating", "dialog", "minimized".
@@ -72,6 +79,7 @@ enum SnapshotFormat {
         guard !windows.isEmpty else { return nil }
         let shown = windows.prefix(maxWindows).map { w -> String in
             if w.hidden { return "(a window showing a blocked site)" }
+            if w.unchecked { return "(a window not checked in time)" }
             let title = ScreenReader.clean(w.title)
             var s = "\"\(title.isEmpty ? "untitled" : ScreenReader.truncate(title, maxWindowTitle))\""
             if let id = w.id { s = "[\(id)] " + s }
