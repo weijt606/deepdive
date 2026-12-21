@@ -13,9 +13,11 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `Agent.swift` | The observe → decide → act loop and tool execution |
 | `Tools.swift` | Tool definitions and the system prompt |
 | `ScreenReader.swift` | Turns the accessibility tree into the text snapshot |
+| `SettingsView.swift` | Model & API settings panel, provider presets, connection test |
+| `UISettle.swift` | Waits until the frontmost app stops changing (`AXObserver`) before the next snapshot |
 | `Input.swift` | Synthesized mouse and keyboard events |
 | `Policy.swift` | Blocklist, credential redaction, risky-action detection |
-| `LLMClient.swift` | OpenAI-compatible chat client and configuration |
+| `LLMClient.swift` | OpenAI-compatible chat client; configuration from the environment, app settings (Keychain) and config file |
 | `AppModel.swift` | App state: running tasks, interrupts, voice, confirmations, the log |
 | `AppUI.swift` | SwiftUI window and menu bar |
 | `HUD.swift` | The floating status bar |

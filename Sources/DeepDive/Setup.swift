@@ -26,9 +26,9 @@ enum Setup {
     static func items(apiKey: Bool, voice: Bool, language: String, vision: Bool) -> [SetupItem] {
         var items: [SetupItem] = []
         items.append(SetupItem(
-            kind: .apiKey, title: "API key",
-            detail: apiKey ? "已配置" : "在 \(Config.file.path) 里填写 DEEPDIVE_API_KEY，然后重新打开 DeepDive",
-            ok: apiKey, required: true, action: apiKey ? nil : "在访达中显示"))
+            kind: .apiKey, title: "模型与 API key",
+            detail: apiKey ? "已设置" : "必需：选择模型服务商，填入你的 API key",
+            ok: apiKey, required: true, action: apiKey ? nil : "去设置"))
         let trusted = AXIsProcessTrusted()
         items.append(SetupItem(
             kind: .accessibility, title: "辅助功能",
@@ -70,10 +70,7 @@ enum Setup {
     static func fix(_ kind: SetupItem.Kind) async {
         switch kind {
         case .apiKey:
-            let dir = Config.file.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let exists = FileManager.default.fileExists(atPath: Config.file.path)
-            NSWorkspace.shared.activateFileViewerSelecting([exists ? Config.file : dir])
+            break  // The app opens its settings panel for this one (AppModel.fix).
         case .accessibility:
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             openPrivacy("Privacy_Accessibility")

@@ -29,6 +29,23 @@ struct VoiceSettingsTests {
         #expect(!v.chinese)
     }
 
+    @Test func voiceConfirmationIsOptIn() {
+        #expect(!VoiceSettings.from([:], preferredLanguages: ["zh-CN"]).confirmByVoice)
+        #expect(VoiceSettings.from(["DEEPDIVE_VOICE_CONFIRM": "1"], preferredLanguages: ["zh-CN"]).confirmByVoice)
+        // Turning voice off turns voice confirmation off too.
+        #expect(!VoiceSettings.from(["DEEPDIVE_VOICE_CONFIRM": "1", "DEEPDIVE_VOICE": "0"], preferredLanguages: ["zh-CN"]).confirmByVoice)
+    }
+
+    @Test(arguments: ["确认", "确认。", " 确认！", "Yes", "yes.", "YES!"])
+    func clearApprovalCounts(_ heard: String) {
+        #expect(VoiceSettings.isVoiceApproval(heard))
+    }
+
+    @Test(arguments: ["", "嗯", "不确认", "确认吗", "取消", "确认一下再说", "no", "yes but wait", "yeah", "OK", "确定吧", "确认执行", "confirm"])
+    func anythingElseCancels(_ heard: String) {
+        #expect(!VoiceSettings.isVoiceApproval(heard))
+    }
+
     @Test func languageMenuKeepsAnUnlistedCurrentLanguage() {
         let listed = VoiceSettings.languageChoices(including: "zh-CN")
         #expect(listed.map(\.id) == VoiceSettings.languageChoices.map(\.id))

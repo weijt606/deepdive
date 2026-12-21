@@ -1,0 +1,326 @@
+import SwiftUI
+
+/// Model providers offered in the settings panel. Any OpenAI-compatible endpoint works through "custom".
+struct Provider: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let baseURL: String
+    let defaultModel: String
+    let vision: Bool
+    /// Where to create an API key.
+    let keyPage: URL?
+
+    static let deepseek = Provider(
+        id: "deepseek", name: "DeepSeek 官方", baseURL: "https://api.deepseek.com", defaultModel: "deepseek-flash",
+        vision: true, keyPage: URL(string: "https://platform.deepseek.com/api_keys"))
+    static let nebius = Provider(
+        id: "nebius", name: "Nebius Token Factory", baseURL: "https://api.tokenfactory.nebius.com/v1",
+        defaultModel: "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast", vision: true,
+        keyPage: URL(string: "https://tokenfactory.nebius.com"))
+    static let custom = Provider(
+        id: "custom", name: "其他（兼容 OpenAI 接口）", baseURL: "", defaultModel: "", vision: false, keyPage: nil)
+
+    static let all = [deepseek, nebius, custom]
+
+    static func matching(_ baseURL: String) -> Provider {
+        let normalized = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        return all.first { !$0.baseURL.isEmpty && $0.baseURL == normalized } ?? .custom
+    }
+}
+
+/// Checks a key, address and model without running a task.
+enum ConnectionTest {
+    enum Result: Equatable {
+        case ok(models: [String])
+        /// The key works, but the model is not offered by this endpoint.
+        case unknownModel(models: [String])
+        case failed(String)
+    }
+
+    static func run(_ config: LLMConfig) async -> Result {
+        let client = LLMClient(config: config)
+        do {
+            let models = try await client.listModels()
+            if models.isEmpty || models.contains(config.model) { return .ok(models: models) }
+            return .unknownModel(models: models)
+        } catch let e as APIError where e.status == 404 || e.status == 405 {
+            // Some endpoints have no model list: try a tiny chat request instead.
+            do {
+                _ = try await client.chat(messages: [["role": "user", "content": "Reply with OK."]], tools: [])
+                return .ok(models: [])
+            } catch {
+                return .failed(explain(error))
+            }
+        } catch {
+            return .failed(explain(error))
+        }
+    }
+
+    /// Plain-language reasons for the usual failures.
+    static func explain(_ error: Error) -> String {
+        if let e = error as? APIError {
+            switch e.status {
+            case 401, 403: return "API key 不对，或者没有权限（\(e.status)）。请检查 key 是否复制完整。"
+            case 402: return "账户余额不足（402）。"
+            case 404: return "接口地址或模型名不对（404）。"
+            case 429: return "请求太频繁或额度用完了（429），稍后再试。"
+            default: return "接口返回错误 \(e.status)。"
+            }
+        }
+        if let e = error as? URLError {
+            switch e.code {
+            case .notConnectedToInternet, .networkConnectionLost: return "没有网络连接。"
+            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: return "连不上这个接口地址，请检查地址是否写对。"
+            case .timedOut: return "连接超时，请稍后再试。"
+            case .serverCertificateUntrusted, .secureConnectionFailed: return "安全连接失败（证书问题）。"
+            default: return e.localizedDescription
+            }
+        }
+        return error.localizedDescription
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var provider = Provider.deepseek
+    @State private var baseURL = ""
+    @State private var modelID = ""
+    @State private var key = ""
+    @State private var vision = true
+    @State private var models: [String] = []
+    @State private var testing = false
+    @State private var result: ConnectionTest.Result?
+    @State private var saveError: String?
+    /// True while `fill()` sets the fields, so the picker's onChange does not apply provider defaults.
+    @State private var filling = false
+
+    private var current: LLMConfig? { model.apiConfig }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("模型与 API").font(.title2.weight(.semibold))
+                Text("DeepDive 用你自己的模型服务来理解屏幕和决定下一步。填好下面几项就能用。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            .padding(.bottom, 16)
+
+            Form {
+                Picker("服务商", selection: $provider) {
+                    ForEach(Provider.all) { Text($0.name).tag($0) }
+                }
+                .onChange(of: provider) { _, new in
+                    if !filling { providerChanged(new) }
+                }
+
+                if provider == .custom {
+                    TextField("接口地址", text: $baseURL, prompt: Text("https://example.com/v1"))
+                } else {
+                    LabeledContent("接口地址") {
+                        Text(provider.baseURL).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    SecureField("API key", text: $key, prompt: Text(keyPrompt))
+                    if let page = provider.keyPage {
+                        Link("还没有 key？去 \(provider.name) 创建 →", destination: page).font(.caption)
+                    }
+                }
+
+                HStack {
+                    TextField("模型", text: $modelID, prompt: Text("模型名称"))
+                    if !models.isEmpty {
+                        Menu {
+                            ForEach(sortedModels, id: \.self) { id in
+                                Button(id) { modelID = id }
+                            }
+                        } label: {
+                            Image(systemName: "chevron.up.chevron.down")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("从这个服务商的模型列表里选")
+                    }
+                }
+
+                Toggle("允许截图（模型能看图时）", isOn: $vision)
+                    .help("开启后，文字信息不够时模型可以截取当前窗口来看。还需要在系统设置里允许“屏幕录制”。")
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .scrollDisabled(true)
+            .frame(height: provider == .custom ? 300 : 290)
+            .padding(.horizontal, -20)
+
+            status.frame(minHeight: 36, alignment: .topLeading)
+
+            HStack {
+                Button {
+                    test()
+                } label: {
+                    if testing { ProgressView().controlSize(.small) } else { Text("测试连接") }
+                }
+                .disabled(testing || draft == nil)
+                Spacer()
+                Button(current == nil ? "稍后再说" : "取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("保存") { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(draft == nil || model.running)
+            }
+            if let note = sourceNote {
+                Text(note).font(.caption).foregroundStyle(.secondary).padding(.top, 10)
+            }
+            if model.apiSource == .app {
+                Button("删除保存的 key 和设置", role: .destructive) {
+                    model.clearAPISettings()
+                    key = ""
+                    fill()
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+                .disabled(model.running)
+                .padding(.top, 4)
+            }
+        }
+        .padding(24)
+        .frame(width: 500)
+        .onAppear(perform: fill)
+    }
+
+    // MARK: - State
+
+    private var keyPrompt: String {
+        if let k = reusableKey, k.count > 8 { return "已保存（…\(k.suffix(4))），留空则不修改" }
+        return "粘贴你的 API key"
+    }
+
+    /// The key in use may be kept only for the same address: a key is never sent to another provider.
+    private var reusableKey: String? {
+        guard let current, let url = URL(string: effectiveBaseURL),
+              Self.sameEndpoint(url, current.baseURL)
+        else { return nil }
+        return current.apiKey
+    }
+
+    static func sameEndpoint(_ a: URL, _ b: URL) -> Bool {
+        a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased() && a.port == b.port
+    }
+
+    private var effectiveBaseURL: String {
+        (provider == .custom ? baseURL : provider.baseURL).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The configuration as entered; nil while something required is missing or invalid.
+    private var draft: LLMConfig? {
+        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = k.isEmpty ? (reusableKey ?? "") : k
+        let m = modelID.trimmingCharacters(in: .whitespaces)
+        guard !apiKey.isEmpty, !m.isEmpty, LLMConfig.isAllowedBaseURL(effectiveBaseURL),
+              let url = URL(string: effectiveBaseURL)
+        else { return nil }
+        return LLMConfig(apiKey: apiKey, baseURL: url, model: m, vision: vision)
+    }
+
+    private var sortedModels: [String] {
+        // Models whose name mentions DeepSeek first: that is what DeepDive is tuned for.
+        models.sorted { a, b in
+            let da = a.lowercased().contains("deepseek"), db = b.lowercased().contains("deepseek")
+            return da != db ? da : a < b
+        }
+    }
+
+    private var sourceNote: String? {
+        switch model.apiSource {
+        case .environment: "提示：当前用的是环境变量里的设置，它们优先于这里保存的设置。"
+        case .file: "当前用的是配置文件 ~/.config/deepdive/config 里的设置。在这里保存后，改用这里的设置，key 存进钥匙串；之后可以把配置文件里的 key 删掉。"
+        case .app, nil: "API key 保存在 macOS 钥匙串里，只发给上面这个接口地址。"
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if let saveError {
+            Label(saveError, systemImage: "xmark.octagon.fill").foregroundStyle(.red).font(.callout)
+        } else if !effectiveBaseURL.isEmpty, !LLMConfig.isAllowedBaseURL(effectiveBaseURL) {
+            Label("接口地址要以 https:// 开头（本机模型可以用 http://localhost）", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange).font(.callout)
+        } else {
+            switch result {
+            case .ok(let list):
+                Label(list.isEmpty ? "连接成功" : "连接成功，这个模型可以用", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green).font(.callout)
+            case .unknownModel:
+                Label("key 可以用，但这个服务商没有叫“\(modelID)”的模型。点模型右边的按钮从列表里选一个。",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange).font(.callout)
+            case .failed(let why):
+                Label(why, systemImage: "xmark.octagon.fill").foregroundStyle(.red).font(.callout)
+            case nil:
+                EmptyView()
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    private func fill() {
+        filling = true
+        if let c = current {
+            provider = Provider.matching(c.baseURL.absoluteString)
+            baseURL = c.baseURL.absoluteString
+            modelID = c.model
+            vision = c.vision
+        } else {
+            provider = .deepseek
+            providerChanged(.deepseek)
+        }
+        // onChange runs after this update; clear the flag once it has.
+        DispatchQueue.main.async { filling = false }
+    }
+
+    private func providerChanged(_ new: Provider) {
+        result = nil
+        models = []
+        saveError = nil
+        // Back to the provider in use: restore its settings. Otherwise start from the new provider's defaults.
+        if let c = current, Provider.matching(c.baseURL.absoluteString) == new {
+            baseURL = c.baseURL.absoluteString
+            modelID = c.model
+            vision = c.vision
+        } else if new == .custom {
+            baseURL = ""
+            modelID = ""
+            vision = new.vision
+        } else {
+            baseURL = new.baseURL
+            modelID = new.defaultModel
+            vision = new.vision
+        }
+    }
+
+    private func test() {
+        guard let config = draft else { return }
+        testing = true
+        saveError = nil
+        Task {
+            let r = await ConnectionTest.run(config)
+            testing = false
+            result = r
+            switch r {
+            case .ok(let list), .unknownModel(let list): models = list
+            case .failed: break
+            }
+        }
+    }
+
+    private func save() {
+        guard let config = draft else { return }
+        if let error = model.saveAPISettings(config) {
+            saveError = error
+        } else {
+            dismiss()
+        }
+    }
+}

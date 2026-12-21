@@ -23,6 +23,8 @@ DEEPDIVE_VISION=1
 # DEEPDIVE_TALK_KEY=right_option
 # Spoken feedback: auto (spoken tasks only, default), on or off:
 # DEEPDIVE_SPEAK=auto
+# Also accept a spoken "确认" / "yes" for risky actions in spoken tasks (off by default; the dialog is still shown):
+# DEEPDIVE_VOICE_CONFIRM=1
 # Turn voice off entirely:
 # DEEPDIVE_VOICE=0
 

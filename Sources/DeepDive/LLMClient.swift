@@ -1,15 +1,54 @@
 import Foundation
 
 /// Settings for any OpenAI-compatible chat completions endpoint (DeepSeek, Nebius, ...).
-struct LLMConfig {
+struct LLMConfig: Equatable {
     var apiKey: String
     var baseURL: URL
     var model: String
     /// Whether the model accepts image input (enables the screenshot tool).
     var vision: Bool
 
+    /// Where the settings came from, shown in the settings panel.
+    enum Source: Equatable { case app, file, environment }
+
     static func load() -> LLMConfig? {
-        let values = Config.values()
+        resolve(file: Config.fileValues(), env: Config.environmentValues(),
+                saved: SavedAPISettings.load(), savedKey: SavedAPISettings.hasSaved ? Keychain.apiKey() : nil)
+    }
+
+    /// Each source is used as a whole, so a key is never paired with another source's address:
+    /// an API key in the environment means the environment (over the config file, as before);
+    /// otherwise the settings saved in the app; otherwise the config file (with environment overrides).
+    static func resolve(file: [String: String], env: [String: String], saved: SavedAPISettings?, savedKey: String?) -> LLMConfig? {
+        let file = normalized(file), env = normalized(env)
+        if env["DEEPDIVE_API_KEY"] == nil, let saved {
+            guard let savedKey, !savedKey.isEmpty else { return nil }
+            return parse([
+                "DEEPDIVE_API_KEY": savedKey, "DEEPDIVE_BASE_URL": saved.baseURL,
+                "DEEPDIVE_MODEL": saved.model, "DEEPDIVE_VISION": saved.vision ? "1" : "0",
+            ])
+        }
+        return parse(file.merging(env) { $1 })
+    }
+
+    static func source(env: [String: String] = Config.environmentValues()) -> Source? {
+        if normalized(env)["DEEPDIVE_API_KEY"] != nil { return .environment }
+        if SavedAPISettings.hasSaved { return .app }
+        return normalized(Config.fileValues())["DEEPDIVE_API_KEY"] != nil ? .file : nil
+    }
+
+    /// The older DEEPSEEK_* names mean the same as DEEPDIVE_*; DEEPDIVE_* wins when both are set.
+    static func normalized(_ values: [String: String]) -> [String: String] {
+        var out = values
+        for (k, v) in values where k.hasPrefix("DEEPSEEK_") {
+            let name = "DEEPDIVE_" + k.dropFirst("DEEPSEEK_".count)
+            if out[name] == nil { out[name] = v }
+            out[k] = nil
+        }
+        return out
+    }
+
+    static func parse(_ values: [String: String]) -> LLMConfig? {
         guard let key = values["DEEPDIVE_API_KEY"] ?? values["DEEPSEEK_API_KEY"], !key.isEmpty else { return nil }
         let base = values["DEEPDIVE_BASE_URL"] ?? values["DEEPSEEK_BASE_URL"] ?? "https://api.deepseek.com"
         let model = values["DEEPDIVE_MODEL"] ?? values["DEEPSEEK_MODEL"] ?? "deepseek-flash"
@@ -23,6 +62,79 @@ struct LLMConfig {
         }
         return LLMConfig(apiKey: key, baseURL: url, model: model, vision: vision)
     }
+
+    /// Only https, except for a model running on this Mac (http://localhost).
+    static func isAllowedBaseURL(_ text: String) -> Bool {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)), let host = url.host, !host.isEmpty,
+              let scheme = url.scheme?.lowercased()
+        else { return false }
+        if scheme == "https" { return true }
+        return scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host.lowercased())
+    }
+}
+
+/// Model settings saved from the app's settings panel. The API key itself is kept in the Keychain.
+struct SavedAPISettings: Equatable {
+    var baseURL: String
+    var model: String
+    var vision: Bool
+
+    private static let defaults = UserDefaults.standard
+    private static let baseKey = "apiBaseURL", modelKey = "apiModel", visionKey = "apiVision"
+
+    static var hasSaved: Bool { defaults.string(forKey: baseKey) != nil }
+
+    static func load() -> SavedAPISettings? {
+        guard let base = defaults.string(forKey: baseKey), let model = defaults.string(forKey: modelKey) else { return nil }
+        return SavedAPISettings(baseURL: base, model: model, vision: defaults.bool(forKey: visionKey))
+    }
+
+    func save() {
+        Self.defaults.set(baseURL, forKey: Self.baseKey)
+        Self.defaults.set(model, forKey: Self.modelKey)
+        Self.defaults.set(vision, forKey: Self.visionKey)
+    }
+
+    static func remove() {
+        for key in [baseKey, modelKey, visionKey] { defaults.removeObject(forKey: key) }
+        Keychain.deleteAPIKey()
+    }
+}
+
+/// The API key in the login Keychain, readable only by DeepDive (and by you, in Keychain Access).
+enum Keychain {
+    private static let service = "local.deepdive.DeepDive"
+    private static let account = "api-key"
+
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    static func apiKey() -> String? {
+        var q = query
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @discardableResult
+    static func setAPIKey(_ key: String) -> Bool {
+        let data = Data(key.utf8)
+        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if update == errSecSuccess { return true }
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrLabel as String] = "DeepDive API key"
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func deleteAPIKey() {
+        SecItemDelete(query as CFDictionary)
+    }
 }
 
 enum Config {
@@ -31,25 +143,30 @@ enum Config {
 
     /// Reads ~/.config/deepdive/config (KEY=VALUE lines), then lets DEEPDIVE_* / DEEPSEEK_* environment variables override it.
     static func values() -> [String: String] {
+        fileValues().merging(environmentValues()) { $1 }
+    }
+
+    static func fileValues() -> [String: String] {
         var values: [String: String] = [:]
-        if let text = try? String(contentsOf: file, encoding: .utf8) {
-            for raw in text.split(whereSeparator: \.isNewline) {
-                let line = raw.trimmingCharacters(in: .whitespaces)
-                guard !line.isEmpty, !line.hasPrefix("#"), let eq = line.firstIndex(of: "=") else { continue }
-                let key = line[..<eq].trimmingCharacters(in: .whitespaces)
-                    .replacingOccurrences(of: "export ", with: "")
-                var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-                if value.count >= 2, let f = value.first, f == "\"" || f == "'", value.last == f {
-                    value = String(value.dropFirst().dropLast())
-                }
-                if !value.isEmpty { values[key] = value }
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return values }
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty, !line.hasPrefix("#"), let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: "export ", with: "")
+            var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            if value.count >= 2, let f = value.first, f == "\"" || f == "'", value.last == f {
+                value = String(value.dropFirst().dropLast())
             }
-        }
-        for (k, v) in ProcessInfo.processInfo.environment
-        where (k.hasPrefix("DEEPDIVE_") || k.hasPrefix("DEEPSEEK_")) && !v.isEmpty {
-            values[k] = v
+            if !value.isEmpty { values[key] = value }
         }
         return values
+    }
+
+    static func environmentValues() -> [String: String] {
+        ProcessInfo.processInfo.environment.filter { (k, v) in
+            (k.hasPrefix("DEEPDIVE_") || k.hasPrefix("DEEPSEEK_")) && !v.isEmpty
+        }
     }
 }
 

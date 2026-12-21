@@ -30,26 +30,29 @@ cd deepdive
 ./scripts/build-app.sh        # 生成并签名 build/DeepDive.app
 ```
 
-**2. 填入 API key**
+**2. 打开 App，填入 API key**
+
+```bash
+open build/DeepDive.app
+```
+
+第一次打开时会弹出**模型与 API 设置**：选服务商（DeepSeek 官方、Nebius，或任何兼容 OpenAI 接口的服务），粘贴 API key，点**测试连接**，再点**保存**。每个服务商旁边都有创建 key 的链接。key 存在 macOS 钥匙串里。之后可以按 ⌘, 或点窗口顶部的模型名称重新打开设置。
+
+<details>
+<summary>想用配置文件？（命令行用户）</summary>
 
 ```bash
 mkdir -p ~/.config/deepdive
 cp config.example ~/.config/deepdive/config
 chmod 600 ~/.config/deepdive/config
 open -e ~/.config/deepdive/config     # 填写 DEEPDIVE_API_KEY
+build/DeepDive.app/Contents/MacOS/deepdive --check    # 测试接口和工具调用
 ```
 
-测试接口和工具调用是否可用：
+在 App 里保存设置之前，一直使用配置文件。环境变量优先于两者。
+</details>
 
-```bash
-build/DeepDive.app/Contents/MacOS/deepdive --check
-```
-
-**3. 打开 App 并授权**
-
-```bash
-open build/DeepDive.app
-```
+**3. 授权**
 
 窗口里会显示**设置检查**：每一项缺少的权限都有按钮，点一下就能授权，或者打开对应的设置页面。**辅助功能**是必需的；语音需要麦克风、语音识别权限和本机识别模型。一定要用 `open` 启动：如果在终端里直接运行 App 里的可执行文件，macOS 会把权限给你的终端。
 
@@ -117,7 +120,7 @@ DeepDive 是独立的 App，系统权限只授给它自己，不会授给你的�
 
 ## 配置
 
-配置文件是 `~/.config/deepdive/config`（参考 [`config.example`](./config.example)）。同名的环境变量会覆盖配置文件里的值。
+模型、接口地址和 API key 最方便的是在 App 里设置（⌘,）。其他选项，以及命令行使用时的模型设置，放在 `~/.config/deepdive/config`（参考 [`config.example`](./config.example)）。模型设置的优先级：环境变量 > App 里保存的设置 > 配置文件。
 
 | 变量 | 说明 |
 |---|---|
@@ -132,10 +135,11 @@ DeepDive 是独立的 App，系统权限只授给它自己，不会授给你的�
 | `DEEPDIVE_VOICE_LANG` | 识别语言，如 `zh-CN`、`en-US`。默认跟随系统语言。窗口里 🌐 菜单的选择优先，并会被记住；菜单里的“恢复默认”可以回到这里的设置 |
 | `DEEPDIVE_TALK_KEY` | 按住说话键：`right_option`（默认）、`right_command` 或 `off` |
 | `DEEPDIVE_SPEAK` | 语音播报：`auto`（只在语音任务时播报，默认）、`on` 或 `off` |
+| `DEEPDIVE_VOICE_CONFIRM` | 设为 `1` 后，语音任务里的高风险操作可以说“确认”/“yes”来确认。默认关闭。对话框照常显示；不说话、没听清或说别的都会取消 |
 
 **权限**：辅助功能是必需的。麦克风和语音识别只有用语音时才需要。“屏幕与系统录音”只有开启截图时才需要；没有这个权限时，DeepDive 不会向模型提供截图工具。
 
-**签名**：`build-app.sh` 会用钥匙串里的第一个代码签名证书签名，也可以用 `DEEPDIVE_SIGN_IDENTITY` 指定。有证书时，重新编译后不用重新授权；没有证书时使用临时签名，每次重新编译后都要重新授权。
+**签名**：`build-app.sh` 会用钥匙串里的第一个代码签名证书签名，也可以用 `DEEPDIVE_SIGN_IDENTITY` 指定。有证书时，重新编译后不用重新授权；没有证书时使用临时签名，每次重新编译后都要重新授权，macOS 也会询问一次是否允许新编译的 App 读取钥匙串里保存的 API key（选“始终允许”）。
 
 ## 终端诊断命令
 
@@ -162,9 +166,9 @@ DeepDive 是**回合式 computer use**：你输入或说出任务，它看一眼
 - [x] 本机流式语音识别（Apple Speech 框架），音频不出你的 Mac
 - [x] 全局“按住说话”快捷键，在任何应用里都能用
 - [x] 执行中插话：一开口就停下当前步骤，把新指令并进去，不用从头开始
-- [ ] 用 `AXObserver` 事件驱动地读取屏幕，不再每一步都重新读取
+- [x] 用 `AXObserver` 等界面稳定，不再固定等待（[#10](https://github.com/weijt606/deepdive/issues/10)）；只刷新变化部分的屏幕内容还没做
 - [x] 简短语音播报，只用固定短句（“好的”“完成了”），可以关闭
-- [ ] 高风险操作的语音确认（可选开启，默认仍然点按钮确认）
+- [x] 高风险操作的语音确认（可选开启，默认仍然点按钮确认）
 
 ### 0.2.0：可靠性
 - [ ] 20 个以上覆盖常用应用的真实任务基准，每个版本公布成功率和耗时
