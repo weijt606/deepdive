@@ -98,4 +98,54 @@ struct SnapshotTests {
         model.preview(hud: .thinking, thought: "备忘录已经打开，接下来点击新建笔记按钮，然后输入内容")
         try render(HUDView(model: model).background(Color(white: 0.85)), size: HUDController.size, name: "hud-thinking-live")
     }
+
+    static let sampleHistory: [HistoryEntry] = {
+        let now = Date()
+        return [
+            HistoryEntry.make(task: "在 Safari 里搜索 DeepSeek", result: .done, started: now.addingTimeInterval(-300), ended: now.addingTimeInterval(-282), steps: 4, viaVoice: false),
+            HistoryEntry.make(task: "打开备忘录，新建一条笔记，写上明天买牛奶", result: .done, started: now.addingTimeInterval(-3600), ended: now.addingTimeInterval(-3571), steps: 6, viaVoice: true),
+            HistoryEntry.make(task: "给张三发邮件说明天的会改到下午三点", result: .stopped, started: now.addingTimeInterval(-7200), ended: now.addingTimeInterval(-7150), steps: 7, viaVoice: false),
+            HistoryEntry.make(task: "打开日历，看看明天有什么安排", result: .failed, started: now.addingTimeInterval(-90000), ended: now.addingTimeInterval(-89990), steps: 2, viaVoice: false),
+        ]
+    }()
+
+    @Test func menuBarPanel() throws {
+        let model = AppModel(preview: true)
+        for entry in Self.sampleHistory.reversed() { model.history.record(entry) }
+        model.preview(setup: Self.allSet)
+        try render(PanelView(model: model), size: NSSize(width: PanelController.width, height: 300), name: "7-panel-ready")
+        model.preview(setup: Self.allSet, running: true, hud: .acting("点击 [12] TextField \"搜索或输入网站名称\""))
+        try render(PanelView(model: model), size: NSSize(width: PanelController.width, height: 300), name: "7-panel-running", dark: true)
+    }
+
+    @Test func historyAndPrivacy() throws {
+        let model = AppModel(preview: true)
+        for entry in Self.sampleHistory.reversed() { model.history.record(entry) }
+        try render(HistoryListView(history: model.history), size: NSSize(width: 500, height: 520), name: "8-history")
+        try render(PrivacySettingsView(model: model), size: NSSize(width: 500, height: 560), name: "9-privacy-settings")
+    }
+
+    @Test func consentDialog() throws {
+        _ = NSApplication.shared
+        let alert = ConsentPrompt.alert(for: ConsentRequest(
+            bundleID: "com.apple.mail", name: "邮件", appURL: URL(fileURLWithPath: "/System/Applications/Mail.app")))
+        alert.layout()
+        let view = try #require(alert.window.contentView)
+        alert.window.appearance = NSAppearance(named: .aqua)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        // The alert draws its text only through the window's own display pass, so go through PDF.
+        let image = try #require(NSImage(data: view.dataWithPDF(inside: view.bounds)))
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.windowBackgroundColor.setFill()
+        NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh).fill()
+        image.draw(in: NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh))
+        NSGraphicsContext.restoreGraphicsState()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try #require(rep.representation(using: .png, properties: [:])).write(to: dir.appendingPathComponent("10-consent-dialog.png"))
+    }
 }

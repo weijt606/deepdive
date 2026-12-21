@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,6 +43,9 @@ struct ContentView: View {
         .sheet(isPresented: $model.showSettings) {
             SettingsView(model: model)
         }
+        .background(EmptyView().sheet(isPresented: $model.showHistory) { HistoryListView(history: model.history) })
+        .background(EmptyView().sheet(isPresented: $model.showPrivacy) { PrivacySettingsView(model: model) })
+        .onAppear { model.openMainWindow = { openWindow(id: "main") } }
     }
 }
 
@@ -81,6 +85,9 @@ private struct Header: View {
             }
             Menu {
                 Button("模型与 API 设置…") { model.showSettings = true }
+                Button("隐私与安全…") { model.showPrivacy = true }
+                Button("任务历史…") { model.showHistory = true }
+                Button("显示快捷面板") { model.panel?.show(typing: true) }
                 Divider()
                 Button("读取当前窗口（调试）") { model.dumpScreen() }.disabled(model.running || !model.trusted)
                 Button("清空对话") { model.clearConversation() }.disabled(model.running || model.entries.isEmpty)
@@ -427,8 +434,13 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text(status)
+        Text(model.statusText)
         Divider()
+        Button("快捷面板") {
+            // After the menu has closed, so the panel keeps keyboard focus.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { model.panel?.show(typing: true) }
+        }
+        .keyboardShortcut("k")
         if model.voice.enabled {
             Button(model.listening ? "执行刚才说的" : "开始说话") { model.toggleListening() }
                 .disabled(!model.canRun)
@@ -445,17 +457,18 @@ struct MenuBarContent: View {
             NSApp.activate(ignoringOtherApps: true)
             model.showSettings = true
         }
+        Button("隐私与安全…") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+            model.showPrivacy = true
+        }
+        Button("任务历史…") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+            model.showHistory = true
+        }
         Button("退出 DeepDive") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
-    }
-
-    private var status: String {
-        switch model.activity {
-        case .setupNeeded: "需要完成设置"
-        case .listening: "正在听…"
-        case .working: "执行中…"
-        case .ready: model.voice.talkKey == .off ? "就绪" : "就绪：按住\(model.voice.talkKeyName) 说话"
-        }
     }
 }
 
@@ -473,6 +486,10 @@ extension Activity {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Closing the window keeps DeepDive in the menu bar, so the talk key keeps working.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if UserDefaults.standard.bool(forKey: PrefKey.menuBarOnly) { NSApp.setActivationPolicy(.accessory) }
+    }
 }
 
 struct DeepDiveApp: App {
@@ -494,7 +511,19 @@ struct DeepDiveApp: App {
         MenuBarExtra {
             MenuBarContent(model: model)
         } label: {
-            Image(systemName: model.activity.menuBarSymbol)
+            MenuBarLabel(model: model)
         }
+    }
+}
+
+/// The menu bar icon. It exists for the app's whole life, so it is where the panel gets a way to reopen
+/// the main window after it was closed.
+private struct MenuBarLabel: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: model.activity.menuBarSymbol)
+            .onAppear { model.openMainWindow = { openWindow(id: "main") } }
     }
 }

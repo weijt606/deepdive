@@ -23,6 +23,8 @@ struct ScreenSnapshot {
 
 final class ScreenReader {
     let policy: Policy
+    /// Per-app consent: an app the user has not allowed is shown as blocked (see Consent.swift).
+    var consent: ConsentGate?
     private(set) var elements: [Int: UIElementInfo] = [:]
     private(set) var windowFrame: CGRect?
     /// App and web page URL of the latest snapshot.
@@ -121,7 +123,10 @@ final class ScreenReader {
             .compactMap(\.localizedName)
         let othersLine = others.isEmpty ? "" : "\nOther running apps: " + others.prefix(25).joined(separator: ", ")
 
-        if let reason = pid == getpid() ? "DeepDive 自己的窗口在最前面" : policy.appBlockReason(bundleID: running?.bundleIdentifier, name: appName) {
+        if let reason = pid == getpid() ? "DeepDive 自己的窗口在最前面"
+            : policy.appBlockReason(bundleID: running?.bundleIdentifier, name: appName)
+            ?? consent?.blockReason(bundleID: running?.bundleIdentifier, name: running?.localizedName, policy: policy)
+        {
             return blocked(reason, appName: appName, pid: pid, others: othersLine)
         }
 

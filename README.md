@@ -91,6 +91,8 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 - **Window:** status and language at the top, the setup checklist when something is missing, the conversation (your tasks, each step, the result), and an input bar with a microphone button. While a task runs, typing a new instruction interrupts it.
 - **Status bar:** a click-through bar at the bottom of the screen. It never takes focus or clicks, and it is never part of a screenshot sent to the model.
 - **Menu bar icon:** shows whether DeepDive is ready, listening or working, and lets you start talking, stop a task or reopen the window. Closing the window keeps DeepDive running in the menu bar.
+- **Quick panel:** choose **快捷面板** (Quick panel) in the menu bar menu for a small floating panel with a task field, the microphone, the current step, a stop button and your latest tasks. It never takes the app you are in out of the front: it has keyboard focus only while you type, and gives it back before the task starts. To run DeepDive from the menu bar only, without a Dock icon, turn on **只在菜单栏显示** in **隐私与安全** (Privacy & safety, in the ⋯ menu or the menu bar menu).
+- **Task history:** **任务历史** (Task history) lists past tasks with how each ended, when, how long it took and how many steps. It is stored only on your Mac, without screen content, model answers or text typed for you. Clear it with **清除历史**, or turn it off in **隐私与安全**.
 
 ## How it works
 
@@ -106,6 +108,7 @@ Voice is turned into text on your Mac before step 1, so the model only ever sees
 
 DeepDive is a standalone app, so macOS grants its permissions to DeepDive only, never to your terminal.
 
+- **Per-app consent:** the first time in a task that DeepDive wants to read or operate an app, it asks "允许 DeepDive 操作「邮件」吗？" (Allow DeepDive to operate Mail?) with **不允许** (Don't allow, the default button), **仅这一次** (This task only) and **始终允许** (Always allow). Nothing from the app is read or sent to the model before you allow it. "Always" approvals are kept on your Mac by bundle id; review and remove them in **隐私与安全**. Consent always needs a click, also for spoken tasks. Blocked apps are never offered, whatever you allowed before.
 - **Blocklist:** terminals, script runners (Script Editor, Automator, Shortcuts), password managers and crypto wallets, System Settings and system security prompts, code editors and IDEs, database clients, Docker Desktop, remote-desktop tools and iPhone Mirroring, Find My and Migration Assistant, cloud and API consoles, password-manager web vaults, account-security and token pages, local files and browser-internal pages (`file://`, `chrome://`), and DeepDive's own window are blocked by default. Their content is never sent to the model, and DeepDive sends no input while they are in front. See the full list with `deepdive --policy`.
 - **Credential redaction:** strings that look like API keys, tokens or private keys are replaced with `[REDACTED]` before anything is sent.
 - **Confirmation for risky actions:** sending, deleting, paying and submitting require your confirmation, and the default button is "Cancel". Pressing Return anywhere other than a search or address field counts as risky.
@@ -206,8 +209,8 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 
 ### 0.3.0: A product people can install
 - [ ] English and Chinese UI (the app's strings are Chinese only today)
-- [ ] Menu bar app with a floating panel and task history
-- [ ] Per-app consent ("allow DeepDive to operate Mail this time")
+- [x] Menu bar app with a floating panel and task history ([#18](https://github.com/weijt606/deepdive/issues/18))
+- [x] Per-app consent ("allow DeepDive to operate Mail this time") ([#19](https://github.com/weijt606/deepdive/issues/19))
 - [ ] Signed and notarized releases, Homebrew cask, automatic updates (unsigned release builds are available now)
 
 ### Exploring

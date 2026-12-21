@@ -27,6 +27,10 @@ final class Agent {
     let policy: Policy
     let maxSteps = 40
     weak var host: AgentHost?
+    /// Per-app consent (see Consent.swift); nil means apps are not asked about (tests, diagnostics).
+    var consent: ConsentGate? {
+        didSet { reader.consent = consent }
+    }
 
     private let reader: ScreenReader
     private let input = InputController()
@@ -98,6 +102,7 @@ final class Agent {
         messages.append(["role": "user", "content": .string(Self.taskMessage(task, interrupting: interrupting))])
         // AXEnhancedUserInterface is switched on only while a task runs (see ScreenReader).
         defer { reader.restoreAccessibilityFlags() }
+        await askConsentForFrontmost()
         await attachScreen(image: nil)
 
         for _ in 1...maxSteps {
@@ -170,6 +175,7 @@ final class Agent {
                 await waitForUI(.afterActions)
             }
             if Task.isCancelled { return stopped() }
+            await askConsentForFrontmost()
             await attachScreen(image: image)
         }
         log(.warn, "已达到最多 \(maxSteps) 步，先停在这里。")
@@ -402,6 +408,7 @@ final class Agent {
                 if let reason = policy.appBlockReason(bundleID: bundleID, name: app) {
                     throw ToolError("Blocked: \(reason). You may not open or operate it.")
                 }
+                try await requireConsent(appURL: appURL, bundleID: bundleID, name: app)
                 log(.action, "打开应用 \(app)")
                 let text = try await openApp(appURL, name: app)
                 return Outcome(text: text + " Wait for the new screen snapshot before acting.", halt: true)
@@ -540,6 +547,10 @@ final class Agent {
         let app = NSRunningApplication(processIdentifier: pid)
         if let reason = policy.appBlockReason(bundleID: app?.bundleIdentifier, name: app?.localizedName) {
             throw ToolError("Blocked: \(reason). You may not operate it.")
+        }
+        if let reason = consentBlockReason(app) { throw ToolError("Blocked: \(reason). You may not operate it.") }
+        if FloatingPanel.hasKeyboardFocus {
+            throw ToolError("The DeepDive panel has keyboard focus, so input would go there; not acting. Wait for the new snapshot.")
         }
         guard pid == reader.lastPID else {
             throw ToolError("The app in front changed since the last snapshot. Wait for the new snapshot before acting.")
