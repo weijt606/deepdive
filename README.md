@@ -80,11 +80,17 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 
 ### The app at a glance
 
+![The API settings panel, and the status bar while DeepDive listens, acts, waits for confirmation and finishes](./assets/app-at-a-glance.en.png)
+
+<sub>Rendered from the app's views with sample data. The interface is in Chinese for now (see [#1](https://github.com/weijt606/deepdive/issues/1)).</sub>
+
 - **Window:** status and language at the top, the setup checklist when something is missing, the conversation (your tasks, each step, the result), and an input bar with a microphone button. While a task runs, typing a new instruction interrupts it.
 - **Status bar:** a click-through bar at the bottom of the screen. It never takes focus or clicks, and it is never part of a screenshot sent to the model.
 - **Menu bar icon:** shows whether DeepDive is ready, listening or working, and lets you start talking, stop a task or reopen the window. Closing the window keeps DeepDive running in the menu bar.
 
 ## How it works
+
+![You give a task; DeepDive reads the numbered elements of the frontmost window; the model replies with actions such as click [76] and type into [62]](./assets/how-it-works.en.png)
 
 1. DeepDive reads the frontmost window through the macOS Accessibility API and turns it into a numbered list, such as `[12] Button "Search"`.
 2. It sends that list and your task to the model, which replies with tool calls such as "click 12", "type text" or "press cmd+l".
