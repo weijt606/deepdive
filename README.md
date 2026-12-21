@@ -192,7 +192,7 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 ### 0.2.0: Reliability
 - [ ] A benchmark of 20+ real tasks across common apps, with success rate and time reported per release
 - [ ] Read the menu bar and multiple windows
-- [ ] Non-US keyboard layouts for shortcuts (`UCKeyTranslate`)
+- [x] Non-US keyboard layouts for shortcuts (`UCKeyTranslate`, [#14](https://github.com/weijt606/deepdive/issues/14))
 - [ ] Better coverage of Chrome, Electron and other web-based apps
 - [ ] Stop in the middle of an action, not only between actions
 - [ ] Smarter context compaction for long tasks
@@ -225,7 +225,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map and ground rules. Report
 ## Known limitations
 
 - Reads only the frontmost window and open menus, not the menu bar
-- Sends keys using the US keyboard layout
+- Shortcuts are matched to the keys of the active keyboard layout without Shift or Option; a character that needs Shift there (such as `?`) has to be given as its base key plus `shift`
 - Stopping takes effect between actions, not in the middle of one
 - The app's interface is in Chinese only (see [#1](https://github.com/weijt606/deepdive/issues/1))
 - Spotlight and other system overlays run in separate processes, so DeepDive won't act in them; use `open_app` and in-app search instead

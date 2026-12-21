@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 /// Synthesizes mouse and keyboard events. Every event is tagged so the stop hotkey can ignore our own input.
 final class InputController {
@@ -87,14 +88,18 @@ final class InputController {
     }
 
     /// Presses a combo like "cmd+shift+t", "return", "esc".
+    /// Character keys are looked up on the active keyboard layout (read again on every call, so a layout switch
+    /// mid-task is picked up), so "cmd+z" presses the key that types "z" on AZERTY, QWERTZ, Dvorak and so on.
     func press(combo: String) throws {
         let tokens = combo.lowercased().replacingOccurrences(of: " ", with: "")
             .split(separator: "+", omittingEmptySubsequences: false).map(String.init)
         var flags: CGEventFlags = []
-        var key: CGKeyCode?
+        var characters: [String] = []
+        var named: CGKeyCode?
+        var plusKey = false
         for (i, t) in tokens.enumerated() {
-            // "cmd++" → the last empty token means the "+" key itself... we map it to "=" with shift.
-            if t.isEmpty, i == tokens.count - 1 { key = KeyMap.codes["="]; flags.insert(.maskShift); continue }
+            // "cmd++": the last empty token means the "+" key itself.
+            if t.isEmpty, i == tokens.count - 1 { plusKey = true; continue }
             switch t {
             case "cmd", "command", "⌘", "meta", "super": flags.insert(.maskCommand)
             case "shift", "⇧": flags.insert(.maskShift)
@@ -102,8 +107,30 @@ final class InputController {
             case "ctrl", "control", "⌃": flags.insert(.maskControl)
             case "fn": flags.insert(.maskSecondaryFn)
             default:
-                guard let code = KeyMap.codes[t] else { throw ToolError("Unknown key '\(t)' in '\(combo)'") }
+                if let code = KeyMap.named[t] { named = code } else if t.count == 1 { characters.append(t) } else {
+                    throw ToolError("Unknown key '\(t)' in '\(combo)'")
+                }
+            }
+        }
+        var key = named
+        if !characters.isEmpty || plusKey {
+            let layout = KeyboardLayout.current()
+            let command = flags.contains(.maskCommand)
+            for c in characters {
+                guard let code = layout.code(for: c, command: command) else {
+                    throw ToolError("The key '\(c)' in '\(combo)' is not on the current keyboard layout")
+                }
                 key = code
+            }
+            if plusKey {
+                if let code = layout.code(for: "+", command: command) {
+                    key = code
+                } else if let code = layout.code(for: "=", command: command) {
+                    key = code
+                    flags.insert(.maskShift)
+                } else {
+                    throw ToolError("The key '+' in '\(combo)' is not on the current keyboard layout")
+                }
             }
         }
         guard let key else { throw ToolError("No non-modifier key in '\(combo)'") }
@@ -120,22 +147,141 @@ struct ToolError: LocalizedError {
 enum KeyMap {
     static let returnKey: CGKeyCode = 36
 
-    /// ANSI (US layout) virtual key codes.
-    static let codes: [String: CGKeyCode] = {
-        var m: [String: CGKeyCode] = [
-            "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
-            "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
-            "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26,
-            "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35,
-            "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44,
-            "n": 45, "m": 46, ".": 47, "`": 50,
-            "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
-            "escape": 53, "esc": 53, "forwarddelete": 117, "home": 115, "end": 119,
-            "pageup": 116, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
-            "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
-            "f9": 101, "f10": 109, "f11": 103, "f12": 111,
-        ]
-        m["arrowleft"] = 123; m["arrowright"] = 124; m["arrowdown"] = 125; m["arrowup"] = 126
-        return m
+    /// Keys that are not characters: the same virtual key code on every layout.
+    static let named: [String: CGKeyCode] = [
+        "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
+        "escape": 53, "esc": 53, "forwarddelete": 117, "home": 115, "end": 119,
+        "pageup": 116, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+        "arrowleft": 123, "arrowright": 124, "arrowdown": 125, "arrowup": 126,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
+        "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+    ]
+
+    /// Character keys of the US (ANSI) layout: used only when the active layout can't be read.
+    static let ansiCharacters: [String: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+        "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+        "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26,
+        "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35,
+        "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44,
+        "n": 45, "m": 46, ".": 47, "`": 50,
+    ]
+
+    /// The digit row's key codes. They are the same physical keys on every layout, even where the digits
+    /// themselves need Shift (AZERTY), so a missing digit falls back to them.
+    static let digitRow: [String: CGKeyCode] = [
+        "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "0": 29,
+    ]
+
+    /// Key codes of the main typing block that produce characters: the ANSI/ISO block without Return, Tab and Space,
+    /// plus the two JIS keys. The keypad is left out, so "1" never ends up on the keypad's 1.
+    static let characterKeyCodes: [CGKeyCode] = (0...50).map { CGKeyCode($0) }.filter { ![36, 48, 49].contains($0) } + [93, 94]
+
+    /// Keeps the keys of one layout layer (key code → the character it types) that shortcuts can use:
+    /// main-block keys typing one visible character, lowercased. Control characters and whitespace are dropped.
+    static func characterKeys(from table: [CGKeyCode: String]) -> [CGKeyCode: String] {
+        var keys: [CGKeyCode: String] = [:]
+        for code in characterKeyCodes {
+            guard let raw = table[code], raw.count == 1 else { continue }
+            let c = raw.lowercased()
+            guard c.count == 1, let scalar = c.unicodeScalars.first,
+                  !CharacterSet.controlCharacters.contains(scalar), !CharacterSet.whitespacesAndNewlines.contains(scalar)
+            else { continue }
+            keys[code] = c
+        }
+        return keys
+    }
+
+    /// Builds character → key code from one layout layer; when several keys type the same character,
+    /// the lowest key code wins.
+    static func characterMap(from table: [CGKeyCode: String]) -> [String: CGKeyCode] {
+        var map: [String: CGKeyCode] = [:]
+        for (code, c) in characterKeys(from: table).sorted(by: { $0.key < $1.key }) where map[c] == nil {
+            map[c] = code
+        }
+        return map
+    }
+
+    /// Whether a character is one shortcuts are named by: an ASCII letter or digit.
+    static func isShortcutCharacter(_ c: String) -> Bool {
+        c.count == 1 && c.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.alphanumerics.contains($0) }
+    }
+}
+
+/// The active keyboard layout as two character → key code maps: the plain layer, and the layer seen while
+/// Command is held (they differ on layouts such as "Dvorak – QWERTY ⌘" and on non-Latin layouts, whose
+/// Command layer is QWERTY).
+struct KeyboardLayout {
+    /// Key code → character, per layer.
+    let plainKeys: [CGKeyCode: String]
+    let commandKeys: [CGKeyCode: String]
+    /// Character → key code, per layer.
+    let plain: [String: CGKeyCode]
+    let command: [String: CGKeyCode]
+
+    static let ansi: KeyboardLayout = {
+        let table = Dictionary(KeyMap.ansiCharacters.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
+        return KeyboardLayout(plainTable: table, commandTable: table)
     }()
+
+    /// From the raw layer tables (key code → character), as `UCKeyTranslate` gives them.
+    init(plainTable: [CGKeyCode: String], commandTable: [CGKeyCode: String]) {
+        plainKeys = KeyMap.characterKeys(from: plainTable)
+        commandKeys = KeyMap.characterKeys(from: commandTable)
+        plain = KeyMap.characterMap(from: plainTable)
+        command = KeyMap.characterMap(from: commandTable)
+    }
+
+    /// The key code that types `c`, using the Command layer for Command shortcuts and the plain layer otherwise.
+    /// A character missing from that layer may come from the other layer, or for digits from the digit row,
+    /// but never from a key that types a letter or digit in the layer in use: pressing such a key would
+    /// trigger another shortcut than the one asked for (and checked for risk).
+    func code(for c: String, command useCommand: Bool) -> CGKeyCode? {
+        let (primary, primaryKeys, secondary) = useCommand ? (command, commandKeys, plain) : (plain, plainKeys, command)
+        if let code = primary[c] { return code }
+        for candidate in [secondary[c], KeyMap.digitRow[c]] {
+            guard let code = candidate else { continue }
+            if let other = primaryKeys[code], KeyMap.isShortcutCharacter(other) { continue }
+            return code
+        }
+        return nil
+    }
+
+    /// The layout in use now. Falls back to the ASCII-capable layout when the current input source has no
+    /// layout data (some input methods), and to the US layout only when neither can be read.
+    static func current() -> KeyboardLayout {
+        // Text Input Sources must be read on the main thread.
+        let read = { () -> KeyboardLayout? in
+            for copy in [TISCopyCurrentKeyboardLayoutInputSource, TISCopyCurrentASCIICapableKeyboardLayoutInputSource] {
+                guard let source = copy()?.takeRetainedValue(),
+                      let ptr = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { continue }
+                let data = Unmanaged<CFData>.fromOpaque(ptr).takeUnretainedValue() as Data
+                let plain = translate(data, modifiers: 0)
+                let command = translate(data, modifiers: UInt32((cmdKey >> 8) & 0xFF))
+                if !plain.isEmpty { return KeyboardLayout(plainTable: plain, commandTable: command) }
+            }
+            return nil
+        }
+        let layout = Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+        return layout ?? .ansi
+    }
+
+    /// What each key code 0..<128 types on a `uchr` layout with the given modifier state, ignoring dead keys.
+    private static func translate(_ data: Data, modifiers: UInt32) -> [CGKeyCode: String] {
+        var table: [CGKeyCode: String] = [:]
+        let keyboardType = UInt32(LMGetKbdType())
+        data.withUnsafeBytes { raw in
+            guard let layout = raw.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return }
+            for code in 0..<128 {
+                var deadKeyState: UInt32 = 0
+                var chars = [UniChar](repeating: 0, count: 4)
+                var length = 0
+                let status = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDown), modifiers, keyboardType,
+                                            OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeyState,
+                                            chars.count, &length, &chars)
+                if status == noErr, length > 0 { table[CGKeyCode(code)] = String(utf16CodeUnits: chars, count: length) }
+            }
+        }
+        return table
+    }
 }
