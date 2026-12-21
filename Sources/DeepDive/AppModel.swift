@@ -101,6 +101,18 @@ final class AppModel: ObservableObject, AgentHost {
     @Published private(set) var apiConfig: LLMConfig?
     @Published private(set) var apiSource: LLMConfig.Source?
     @Published var showSettings = false
+    @Published var showHistory = false
+    @Published var showPrivacy = false
+    /// The task field of the menu bar panel (separate from the window's).
+    @Published var panelInput = ""
+    let history: TaskHistory
+    let consentStore = ConsentStore()
+    let consentGate: ConsentGate
+    private(set) var panel: PanelController?
+    /// Opens (or reopens) the main window; set by the SwiftUI scene.
+    var openMainWindow: (() -> Void)?
+    /// Model steps of the running task, for the history.
+    private var taskSteps = 0
     private var vision = false
     private var agent: Agent?
     private var current: Task<RunOutcome, Never>?
@@ -150,7 +162,13 @@ final class AppModel: ObservableObject, AgentHost {
         voice = VoiceSettings.load()
         language = voice.language
         speaker = Speaker(chinese: voice.chinese)
+        history = TaskHistory(fileURL: preview ? nil : TaskHistory.defaultURL)
+        consentGate = ConsentGate(store: consentStore)
         guard !preview else { return }
+        consentGate.ask = { [weak self] request in
+            guard let self else { return nil }
+            return await self.askConsent(request)
+        }
         loadAPI()
         // First start: nothing to talk to yet, so open the settings right away.
         if agent == nil { showSettings = true }
@@ -182,6 +200,7 @@ final class AppModel: ObservableObject, AgentHost {
             MainActor.assumeIsolated { self?.talkKey(event) }
         }
         hudController = HUDController(model: self)
+        panel = PanelController(model: self)
         refreshSetup()
         // Ask for Accessibility once at launch: nothing works without it.
         if !trusted { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
@@ -234,6 +253,7 @@ final class AppModel: ObservableObject, AgentHost {
         modelName = config.map { $0.model.split(separator: "/").last.map(String.init) ?? $0.model } ?? "未设置"
         vision = config?.vision ?? false
         agent = config.map { Agent(client: LLMClient(config: $0), policy: Policy.load(), host: self) }
+        agent?.consent = consentGate
     }
 
     /// Saves the settings panel: the key goes to the Keychain, the rest to the app's preferences.
@@ -291,6 +311,15 @@ final class AppModel: ObservableObject, AgentHost {
         start(text, viaVoice: false)
     }
 
+    /// The menu bar panel's task field: gives keyboard focus back to the app in front, then runs the task.
+    func submitFromPanel() {
+        let text = panelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        panelInput = ""
+        panel?.releaseFocus()
+        start(text, viaVoice: false)
+    }
+
     func clearConversation() {
         guard !running else { return }
         agent?.reset()
@@ -319,6 +348,10 @@ final class AppModel: ObservableObject, AgentHost {
         }
         entries.append(LogEntry(kind: .user, text: text, viaVoice: viaVoice))
         FileLog.write(.user, (viaVoice ? "🎙 " : "") + text)
+        // "仅这一次" lasts for one task; an instruction that interrupts it continues the same task.
+        if !interrupting { consentGate.beginTask() }
+        let started = Date()
+        taskSteps = 0
         running = true
         lastSuccess = nil
         lastError = nil
@@ -337,6 +370,8 @@ final class AppModel: ObservableObject, AgentHost {
             self.running = false
             self.current = nil
             Stopper.shared.untrack()
+            self.recordHistory(text, viaVoice: viaVoice, started: started, outcome: outcome,
+                               interrupted: self.pendingInterrupt != nil || self.stoppedForVoice)
             if let next = self.pendingInterrupt {
                 self.pendingInterrupt = nil
                 self.start(next.text, viaVoice: next.viaVoice, interrupting: true)
@@ -352,6 +387,38 @@ final class AppModel: ObservableObject, AgentHost {
             case .outOfSteps: self.flash(.failed("步数用完了，先停在这里"), seconds: 5)
             }
         }
+    }
+
+    /// Adds the finished task to the local history (unless turned off). Never screen content or summaries.
+    private func recordHistory(_ text: String, viaVoice: Bool, started: Date, outcome: RunOutcome, interrupted: Bool) {
+        guard UserDefaults.standard.object(forKey: PrefKey.historyEnabled) as? Bool ?? true else { return }
+        history.record(.make(task: text, result: HistoryResult(outcome, interrupted: interrupted), started: started,
+                             ended: Date(), steps: taskSteps, viaVoice: viaVoice))
+    }
+
+    func showMainWindow() {
+        if let openMainWindow {
+            openMainWindow()
+        } else {
+            NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func showHistoryWindow() {
+        showMainWindow()
+        showHistory = true
+    }
+
+    func showPrivacyWindow() {
+        showMainWindow()
+        showPrivacy = true
+    }
+
+    /// Menu bar only: no Dock icon and no app menu; the window can still be opened from the menu bar.
+    static func applyMenuBarOnly(_ on: Bool) {
+        NSApp.setActivationPolicy(on ? .accessory : .regular)
+        if !on { NSApp.activate(ignoringOtherApps: true) }
     }
 
     func stop() {
@@ -574,6 +641,7 @@ final class AppModel: ObservableObject, AgentHost {
         let mayUpdateBar = running && phase == .idle
         switch kind {
         case .thinking:
+            if running { taskSteps += 1 }
             if mayUpdateBar { show(.thinking) }
             return
         case .timing:
@@ -688,6 +756,26 @@ final class AppModel: ObservableObject, AgentHost {
             addLog(.dim, text.isEmpty ? "语音确认：没听到回答，按取消处理" : "语音确认：听到“\(text)”，\(approved ? "执行" : "按取消处理")")
             pressedAlertButton = approved ? .alertSecondButtonReturn : .alertFirstButtonReturn
         }
+    }
+
+    /// Per-app consent (see Consent.swift). Always needs a click, also for spoken tasks: "始终允许" is never
+    /// granted by voice. Returns nil if the task was stopped while the dialog was open.
+    func askConsent(_ request: ConsentRequest) async -> ConsentAnswer? {
+        if speakingTask { speaker.say(.needConfirm) }
+        show(.waiting("要操作「\(Self.oneLine(request.name, limit: 30))」，需要你允许"))
+        let previous = NSWorkspace.shared.frontmostApplication
+        NSApp.activate(ignoringOtherApps: true)
+        let response = await runAlert(ConsentPrompt.alert(for: request), onCancel: .alertFirstButtonReturn)
+        let answer: ConsentAnswer? = Task.isCancelled ? nil : ConsentPrompt.answer(for: response)
+        switch answer {
+        case .always: addLog(.dim, "已始终允许操作「\(request.name)」（可以在隐私与安全设置里撤销）")
+        case .once: addLog(.dim, "这次任务允许操作「\(request.name)」")
+        case .deny: addLog(.warn, "你没有允许操作「\(request.name)」")
+        case nil: break
+        }
+        show(.thinking)
+        restore(previous)
+        return answer
     }
 
     func ask(_ question: String) async -> String? {
