@@ -74,5 +74,25 @@ struct APISettingsTests {
         #expect(ConnectionTest.explain(URLError(.cannotFindHost)).contains("地址"))
         // The raw response body (which may echo request details) is not shown in the friendly text.
         #expect(!ConnectionTest.explain(APIError(status: 500, body: "secret-ish details")).contains("secret-ish"))
+        #expect(ConnectionTest.explain(APIError(status: 529, body: "worker overloaded")).contains("繁忙"))
+    }
+
+    @Test func busyServicesAreRetried() {
+        for status in [429, 500, 502, 503, 504, 529] {
+            #expect(APIError(status: status, body: "").isTransient)
+        }
+        for status in [400, 401, 402, 403, 404, 422] {
+            #expect(!APIError(status: status, body: "").isTransient)
+        }
+    }
+
+    @Test func retryWaitsFollowRetryAfterWithinLimits() {
+        #expect(LLMClient.retryDelay(attempt: 0, retryAfter: nil) == LLMClient.retryDelays[0])
+        #expect(LLMClient.retryDelay(attempt: 2, retryAfter: nil) == LLMClient.retryDelays[2])
+        #expect(LLMClient.retryDelay(attempt: 9, retryAfter: nil) == LLMClient.retryDelays.last)
+        #expect(LLMClient.retryDelay(attempt: 0, retryAfter: " 2 ") == 2)
+        #expect(LLMClient.retryDelay(attempt: 0, retryAfter: "120") == 10)
+        // An HTTP date or junk falls back to the fixed delay.
+        #expect(LLMClient.retryDelay(attempt: 1, retryAfter: "Wed, 21 Oct 2026 07:28:00 GMT") == LLMClient.retryDelays[1])
     }
 }

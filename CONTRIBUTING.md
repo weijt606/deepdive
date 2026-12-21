@@ -31,6 +31,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 ```bash
 swift test                    # unit tests (no permissions needed)
 DEEPDIVE_SNAPSHOTS=/tmp/deepdive-ui swift test --filter SnapshotTests   # render the UI to PNGs for review
+swift scripts/make-readme-images.swift /tmp/deepdive-ui                 # then redraw the README illustrations in assets/
 ./scripts/build-app.sh        # build and sign build/DeepDive.app
 open build/DeepDive.app
 ```

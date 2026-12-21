@@ -167,13 +167,16 @@ final class Agent {
 
     private func callModel() async throws -> JSON {
         let tools = Tools.definitions(vision: vision)
+        let onRetry: (String, Int, TimeInterval) -> Void = { [weak self] reason, attempt, delay in
+            self?.log(.warn, String(format: "模型服务繁忙（%@），%.0f 秒后重试（第 %d/%d 次）", reason, delay, attempt, LLMClient.retryDelays.count))
+        }
         do {
-            return try await client.chat(messages: messages, tools: tools)
+            return try await client.chat(messages: messages, tools: tools, onRetry: onRetry)
         } catch let e as APIError where e.status == 400 && e.body.contains("reasoning_content") && !stripReasoning {
             // Some endpoints reject reasoning_content in the input; drop it and retry once.
             stripReasoning = true
             messages = messages.map(cleaned)
-            return try await client.chat(messages: messages, tools: tools)
+            return try await client.chat(messages: messages, tools: tools, onRetry: onRetry)
         }
     }
 

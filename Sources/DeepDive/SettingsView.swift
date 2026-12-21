@@ -58,15 +58,7 @@ enum ConnectionTest {
 
     /// Plain-language reasons for the usual failures.
     static func explain(_ error: Error) -> String {
-        if let e = error as? APIError {
-            switch e.status {
-            case 401, 403: return "API key 不对，或者没有权限（\(e.status)）。请检查 key 是否复制完整。"
-            case 402: return "账户余额不足（402）。"
-            case 404: return "接口地址或模型名不对（404）。"
-            case 429: return "请求太频繁或额度用完了（429），稍后再试。"
-            default: return "接口返回错误 \(e.status)。"
-            }
-        }
+        if let e = error as? APIError { return e.plain }
         if let e = error as? URLError {
             switch e.code {
             case .notConnectedToInternet, .networkConnectionLost: return "没有网络连接。"
