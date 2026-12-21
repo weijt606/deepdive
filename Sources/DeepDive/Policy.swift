@@ -12,11 +12,13 @@ struct Policy {
         // Terminals
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
         "net.kovidgoyal.kitty", "org.alacritty", "io.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
-        "com.termius-dmg.mac", "com.panic.Prompt3",
+        "com.termius-dmg.mac", "com.panic.Prompt3", "org.tabby",
         // Password managers and keychains
         "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
         "com.apple.keychainaccess", "com.apple.Passwords", "com.lastpass.LastPass", "com.dashlane.Dashlane",
         "org.keepassxc.keepassxc",
+        // Crypto wallets
+        "com.ledger.live",
         // Security and system settings
         "com.apple.systempreferences", "com.apple.Settings",
         // Code editors and IDEs (integrated terminals, source code, .env files)
@@ -30,12 +32,17 @@ struct Policy {
         // Script runners: they would give the model a shell
         "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts", "com.apple.Console",
         "com.apple.ActivityMonitor", "com.apple.DiskUtility",
+        // Containers: Docker Desktop opens a shell inside any container
+        "com.docker.docker",
         // System security prompts (keychain access, Gatekeeper "Open", authentication, alerts)
         "com.apple.SecurityAgent", "com.apple.CoreServicesUIAgent", "com.apple.coreautha",
         "com.apple.LocalAuthenticationUIAgent", "com.apple.UserNotificationCenter", "com.apple.loginwindow",
         // Remote control of other machines
         "com.apple.ScreenSharing", "com.apple.RemoteDesktop", "com.microsoft.rdc.macos",
         "com.realvnc.vncviewer", "com.teamviewer.TeamViewer", "com.anydesk.anydeskmacos",
+        "com.apple.ScreenContinuity",
+        // Devices and whole-Mac data: remote erase and locations, moving all data to or from this Mac
+        "com.apple.findmy", "com.apple.MigrateAssistant",
         // DeepDive itself: the model must never press its own confirmation buttons.
         "local.deepdive.DeepDive",
     ]
@@ -46,6 +53,8 @@ struct Policy {
         "script editor", "脚本编辑器", "automator", "自动操作", "shortcuts", "快捷指令", "console", "控制台",
         "activity monitor", "活动监视器", "disk utility", "磁盘工具", "screen sharing", "屏幕共享",
         "remote desktop", "远程桌面", "teamviewer", "anydesk", "vnc",
+        "keepassxc", "lastpass", "dashlane", "enpass", "proton pass", "authy", "ledger live",
+        "iphone mirroring", "iphone 镜像", "find my", "查找", "migration assistant", "迁移助理",
     ]
     static let defaultDomains = [
         // Cloud and hosting consoles
@@ -53,13 +62,22 @@ struct Policy {
         "dash.cloudflare.com", "vercel.com", "app.netlify.com", "supabase.com", "dashboard.heroku.com",
         "cloud.digitalocean.com", "cloud.mongodb.com", "app.planetscale.com", "console.nebius.com",
         "tokenfactory.nebius.com", "console.aliyun.com", "console.cloud.tencent.com",
+        "console.firebase.google.com",
         // AI provider consoles (API keys)
-        "platform.openai.com", "console.anthropic.com", "platform.deepseek.com",
+        "platform.openai.com", "console.anthropic.com", "platform.deepseek.com", "console.mistral.ai",
+        "openrouter.ai/settings", "aistudio.google.com/apikey", "aistudio.google.com/app/apikey",
+        "huggingface.co/settings",
         // Payments, accounts and secrets
-        "dashboard.stripe.com", "accounts.google.com", "appleid.apple.com", "account.apple.com",
-        "my.1password.com", "vault.bitwarden.com",
+        "dashboard.stripe.com", "accounts.google.com", "myaccount.google.com", "passwords.google.com",
+        "appleid.apple.com", "account.apple.com", "icloud.com/find", "account.microsoft.com",
+        "account.proton.me",
+        // Password manager web vaults (1Password team vaults live on any subdomain)
+        "1password.com", "1password.eu", "1password.ca", "vault.bitwarden.com", "vault.bitwarden.eu",
+        "lastpass.com/vault", "app.dashlane.com", "pass.proton.me",
         // Repository settings and tokens
-        "github.com/settings", "gitlab.com/-/user_settings",
+        "github.com/settings", "gitlab.com/-/user_settings", "gitlab.com/-/profile",
+        // Package registry tokens
+        "npmjs.com/settings", "pypi.org/manage/account",
     ]
 
     static func load() -> Policy {

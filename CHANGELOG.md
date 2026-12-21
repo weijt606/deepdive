@@ -32,6 +32,10 @@ Real-time voice.
   - A menu bar icon; closing the window keeps DeepDive running
   - A short tap of the talk key explains that it needs to be held
 - Screenshot tools are only offered to the model when Screen Recording is allowed
+- Default blocklist additions (#4): Tabby, Ledger Live, Docker Desktop, iPhone Mirroring, Find My, Migration Assistant; name fallbacks for KeePassXC, LastPass, Dashlane, Enpass, Proton Pass, Authy and Ledger Live; Firebase, Mistral, OpenRouter, Google AI Studio and Hugging Face key pages; Google, Microsoft, Proton and iCloud Find account pages; 1Password (all team vaults), Bitwarden EU, LastPass, Dashlane and Proton Pass web vaults; GitLab, npm and PyPI token pages
+- `meta+…` and `super+…` (which the key tool treats as Command) now count for the Cmd+Delete, launcher and Finder-open confirmations, as Cmd does
+- The config file accepts `export` followed by more than one space or a tab; config parsing is now `Config.parse(_:)` and covered by tests
+- More unit tests for key combos, thinking tags, risky labels, secret detection and config parsing (#3)
 
 ## 0.0.1 (2026-12-18)
 
