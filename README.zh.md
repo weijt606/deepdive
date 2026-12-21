@@ -124,7 +124,18 @@ DeepDive 是独立的 App，系统权限只授给它自己，不会授给你的�
 - 能联网，并有 DeepSeek 或其他兼容 OpenAI 接口、支持工具调用的服务商的 API key
 - 语音（可选）：需要麦克风，以及对应语言的本机识别模型，在「系统设置 → 键盘 → 听写」里安装。macOS 在 Apple 芯片的 Mac 上提供本机模型；Intel Mac 上可能没有，这时语音用不了，DeepDive 不会改用服务器识别。运行 `deepdive --voice` 可以检查你的 Mac
 
-目前只用 Nebius 上的 DeepSeek 模型（`deepseek-ai/DeepSeek-V4.1-Flash-1017-fast`）测试过。欢迎反馈其他服务商的使用情况。
+### 已测试的配置
+
+| 服务商 | 模型 | `deepdive --check` | 截图 | 每步耗时（秒） | 说明 |
+|---|---|---|---|---|---|
+| Nebius Token Factory | `deepseek-ai/DeepSeek-V4.1-Flash-1017-fast` | ✓ | ✓ | 6–10 | 开发时一直在用 |
+| 本机 LM Studio（MLX） | `qwen3.5-9b-mlx` | ✓（4–7 秒） | 关 | 约 14 | 示例步骤里都选对了元素，还没跑过长的真实任务。模型约占 6 GB 内存 |
+| DeepSeek 官方 API | `deepseek-flash` | 还没测 | | | 默认选项 |
+| Ollama | | 还没测 | | | 已有预设；先拉取一个支持工具调用的模型，例如 `ollama pull qwen3:8b` |
+
+每步耗时是粗略值：在 Apple 芯片 Mac 上，带一屏常见内容调用一次模型的时间。本机模型不需要 API key：在设置面板（⌘,）里选 LM Studio 或 Ollama，先在对应软件里启动本机服务，再选一个支持工具调用的模型。较小的本机模型在长任务上比 DeepSeek 更容易出错。
+
+欢迎在[兼容性反馈 issue](https://github.com/weijt606/deepdive/issues/5) 里补充你的结果：服务商、模型、`--check` 结果、截图能不能用、每步耗时和遇到的问题。不要贴 API key。
 
 ## 配置
 
@@ -194,7 +205,7 @@ DeepDive 是**回合式 computer use**：你输入或说出任务，它看一眼
 
 ### 探索中
 - [ ] Windows（UI Automation）和 Linux（AT-SPI）版本，核心循环已经和 macOS 代码分开
-- [ ] 通过 OpenAI 兼容接口使用本地模型，并整理出验证过的配置
+- [x] 通过 OpenAI 兼容接口使用本地模型，并整理出验证过的配置（LM Studio；另有 Ollama 预设）
 - [ ] 可复用的任务“技能”和 MCP 集成
 
 ### 适合第一次贡献

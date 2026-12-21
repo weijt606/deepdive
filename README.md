@@ -124,7 +124,18 @@ These safeguards reduce risk but cannot remove it. Read [PRIVACY.md](PRIVACY.md)
 - An internet connection and an API key from DeepSeek or another OpenAI-compatible provider whose model supports tool calling
 - For voice (optional): a microphone, and an on-device speech model for your language, installed through System Settings → Keyboard → Dictation. macOS offers on-device models on Apple silicon Macs; on Intel Macs they may be missing, and voice is then unavailable: DeepDive never falls back to server recognition. Run `deepdive --voice` to check your Mac
 
-So far DeepDive has been tested with DeepSeek models served by Nebius (`deepseek-ai/DeepSeek-V4.1-Flash-1017-fast`). Reports from other providers are welcome.
+### Tested setups
+
+| Provider | Model | `deepdive --check` | Screenshots | Seconds per step | Notes |
+|---|---|---|---|---|---|
+| Nebius Token Factory | `deepseek-ai/DeepSeek-V4.1-Flash-1017-fast` | ✓ | ✓ | 6–10 | Used for development |
+| LM Studio on this Mac (MLX) | `qwen3.5-9b-mlx` | ✓ (4–7 s) | off | about 14 | Picked the right element in sample steps; no long real tasks yet. The model takes about 6 GB of memory |
+| DeepSeek official API | `deepseek-flash` | not yet tested | | | Default preset |
+| Ollama | | not yet tested | | | Preset available; pull a model with tool calling, for example `ollama pull qwen3:8b` |
+
+Seconds per step are rough: one model call with a typical screen, measured on an Apple silicon Mac. Local models need no API key: choose LM Studio or Ollama in the settings panel (⌘,), start the server there first, and pick a model that supports tool calling. Small local models make more mistakes than DeepSeek on longer tasks.
+
+Please add your results through the [compatibility reports issue](https://github.com/weijt606/deepdive/issues/5): provider, model, `--check` result, whether screenshots work, seconds per step and any quirks. Never paste an API key.
 
 ## Configuration
 
@@ -194,7 +205,7 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 
 ### Exploring
 - [ ] Windows (UI Automation) and Linux (AT-SPI) backends; the agent loop is already separate from the macOS code
-- [ ] Tested setups for local models served through OpenAI-compatible APIs
+- [x] Tested setups for local models served through OpenAI-compatible APIs (LM Studio; Ollama preset)
 - [ ] Reusable task "skills" and MCP integration
 
 ### Good first contributions
