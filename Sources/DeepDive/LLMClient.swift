@@ -147,13 +147,21 @@ enum Config {
     }
 
     static func fileValues() -> [String: String] {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [:] }
+        return parse(text)
+    }
+
+    /// Parses KEY=VALUE lines: `#` comments and blank lines are skipped, an `export` prefix is allowed,
+    /// matching surrounding quotes are removed, and empty values are left out.
+    static func parse(_ text: String) -> [String: String] {
         var values: [String: String] = [:]
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return values }
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty, !line.hasPrefix("#"), let eq = line.firstIndex(of: "=") else { continue }
-            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
-                .replacingOccurrences(of: "export ", with: "")
+            var key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            if key.hasPrefix("export"), let next = key.dropFirst(6).first, next.isWhitespace {
+                key = key.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            }
             var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
             if value.count >= 2, let f = value.first, f == "\"" || f == "'", value.last == f {
                 value = String(value.dropFirst().dropLast())

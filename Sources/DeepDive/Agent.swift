@@ -506,14 +506,15 @@ final class Agent {
     static func isDestructiveCombo(_ keys: String) -> Bool {
         let parts = keys.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map(String.init)
         let deleteKey = parts.contains { ["delete", "backspace", "forwarddelete"].contains($0) }
-        let modified = parts.contains { ["cmd", "command", "⌘", "alt", "option", "opt", "⌥"].contains($0) }
+        // Same names `Input.press(combo:)` accepts for Command ("meta", "super") and Option.
+        let modified = parts.contains { ["cmd", "command", "⌘", "meta", "super", "alt", "option", "opt", "⌥"].contains($0) }
         return deleteKey && modified
     }
 
     /// Spotlight and other launchers (Alfred, Raycast) can start any app or script: any modifier plus Space.
     static func isLauncherCombo(_ keys: String) -> Bool {
         let parts = Set(keys.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map(String.init))
-        let modifiers: Set<String> = ["cmd", "command", "⌘", "alt", "option", "opt", "⌥", "ctrl", "control", "⌃"]
+        let modifiers: Set<String> = ["cmd", "command", "⌘", "meta", "super", "alt", "option", "opt", "⌥", "ctrl", "control", "⌃"]
         return parts.contains("space") && !parts.isDisjoint(with: modifiers)
     }
 
@@ -526,7 +527,7 @@ final class Agent {
     /// Shortcuts that open the selected file in Finder.
     static func isOpenCombo(_ keys: String) -> Bool {
         let parts = Set(keys.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map(String.init))
-        let cmd = !parts.isDisjoint(with: ["cmd", "command", "⌘"])
+        let cmd = !parts.isDisjoint(with: ["cmd", "command", "⌘", "meta", "super"])
         return cmd && !parts.isDisjoint(with: ["o", "down", "downarrow", "arrowdown"])
     }
 
