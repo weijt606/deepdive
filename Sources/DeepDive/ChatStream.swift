@@ -33,6 +33,12 @@ struct ChatStreamParser {
         var arguments = ""
     }
 
+    /// Limits against a broken or hostile server: one line, one event's data lines, the whole reply.
+    static let maxLineBytes = 1 << 20
+    static let maxPendingLines = 64
+    static let maxTotalBytes = 16 << 20
+    private var totalBytes = 0
+
     /// Bytes of a line that has not ended yet.
     private var line: [UInt8] = []
     /// The previous byte was a CR, so a following LF belongs to the same line end.
@@ -55,6 +61,8 @@ struct ChatStreamParser {
     /// Feeds the next piece of the response.
     mutating func feed<S: Sequence>(_ bytes: S) throws where S.Element == UInt8 {
         for b in bytes {
+            totalBytes += 1
+            if totalBytes > Self.maxTotalBytes { throw Failure.malformed("回复超过 \(Self.maxTotalBytes >> 20) MB") }
             if afterCR {
                 afterCR = false
                 if b == 0x0A { continue }
@@ -66,6 +74,7 @@ struct ChatStreamParser {
                 try handleLine(text)
             } else {
                 line.append(b)
+                if line.count > Self.maxLineBytes { throw Failure.malformed("一行超过 \(Self.maxLineBytes >> 20) MB") }
             }
         }
     }
@@ -126,6 +135,7 @@ struct ChatStreamParser {
         }
         guard field == "data" else { return }  // event:, id:, retry: carry nothing we need
         pending.append(String(value))
+        if pending.count > Self.maxPendingLines { throw Failure.malformed("一个事件的 data 行太多") }
         // Most servers send one JSON object per line; handle it right away, so a server that leaves out
         // the blank line between events still works. A JSON object spread over several data lines
         // waits for the blank line.

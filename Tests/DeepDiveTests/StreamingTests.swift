@@ -172,3 +172,29 @@ struct StreamingTests {
         #expect(!LLMClient.refusesStreaming(status: 500, body: "stream"))
     }
 }
+
+@Suite("Streaming limits")
+struct StreamingLimitTests {
+    @Test func endlessLineIsRefused() {
+        var p = ChatStreamParser()
+        let chunk = [UInt8](repeating: UInt8(ascii: "a"), count: 64 << 10)
+        #expect(throws: ChatStreamParser.Failure.self) {
+            for _ in 0..<((ChatStreamParser.maxLineBytes >> 16) + 2) { try p.feed(chunk) }
+        }
+    }
+
+    @Test func tooManyDataLinesAreRefused() {
+        var p = ChatStreamParser()
+        #expect(throws: ChatStreamParser.Failure.self) {
+            for _ in 0...ChatStreamParser.maxPendingLines { try p.feed(Array("data: {\"a\":\n".utf8)) }
+        }
+    }
+
+    @Test func hugeReplyIsRefused() {
+        var p = ChatStreamParser()
+        let event = Array("data: {\"choices\":[{\"delta\":{\"content\":\"\(String(repeating: "x", count: 60_000))\"}}]}\n\n".utf8)
+        #expect(throws: ChatStreamParser.Failure.self) {
+            for _ in 0..<((ChatStreamParser.maxTotalBytes / event.count) + 2) { try p.feed(event) }
+        }
+    }
+}

@@ -370,7 +370,11 @@ final class LLMClient {
         let contentType = (http?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
         guard stream, contentType.contains("text/event-stream") else {
             // Not streamed (or the provider answered with plain JSON anyway): one JSON document.
-            return try Self.decodeMessage(try await Self.collect(bytes, limit: nil), status: status)
+            let data = try await Self.collect(bytes, limit: ChatStreamParser.maxTotalBytes + 1)
+            guard data.count <= ChatStreamParser.maxTotalBytes else {
+                throw APIError(status: status, body: "回复超过 \(ChatStreamParser.maxTotalBytes >> 20) MB，已放弃。")
+            }
+            return try Self.decodeMessage(data, status: status)
         }
 
         var parser = ChatStreamParser()
@@ -379,6 +383,12 @@ final class LLMClient {
         do {
             for try await byte in bytes {
                 line.append(byte)
+                // A line that never ends is handed over in pieces; the parser enforces the limits.
+                if line.count >= 64 << 10, byte != 0x0A {
+                    try parser.feed(line)
+                    line.removeAll(keepingCapacity: true)
+                    continue
+                }
                 // Hand over whole lines, so events are parsed as soon as they are complete.
                 guard byte == 0x0A else { continue }
                 try Task.checkCancellation()
