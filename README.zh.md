@@ -199,7 +199,7 @@ DeepDive 是**回合式 computer use**：你输入或说出任务，它看一眼
 - [x] 高风险操作的语音确认（可选开启，默认仍然点按钮确认）
 
 ### 0.2.0：可靠性
-- [ ] 20 个以上覆盖常用应用的真实任务基准，每个版本公布成功率和耗时
+- [ ] 20 个以上覆盖常用应用的真实任务基准，每个版本公布成功率和耗时：测试工具已就绪（[#12](https://github.com/weijt606/deepdive/issues/12)，见 [CONTRIBUTING](CONTRIBUTING.md#benchmark)），首批结果待发布
 - [ ] 读取菜单栏和多个窗口
 - [x] 快捷键支持非美式键盘布局（`UCKeyTranslate`，[#14](https://github.com/weijt606/deepdive/issues/14)）
 - [ ] 更好地支持 Chrome、Electron 等网页技术做的应用
@@ -219,7 +219,7 @@ DeepDive 是**回合式 computer use**：你输入或说出任务，它看一眼
 - [ ] 可复用的任务“技能”和 MCP 集成
 
 ### 适合第一次贡献
-- 在你常用的应用里试用 DeepDive，反馈哪些能用、哪些不行
+- 在你常用的应用里试用 DeepDive，用[兼容性报告](https://github.com/weijt606/deepdive/issues/new?template=compatibility.yml)反馈哪些能用、哪些不行
 - 提议加入默认黑名单的应用或网站，并说明理由
 - 为不需要系统权限的逻辑补单元测试（黑名单、解析、脱敏）
 - 翻译界面文字

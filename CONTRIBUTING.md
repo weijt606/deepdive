@@ -4,7 +4,7 @@ Thanks for helping! A few ground rules keep DeepDive safe to use.
 
 ## Where to start
 
-See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first contributions" need no deep knowledge of the codebase. Before starting on a larger item, open an issue so we can agree on the approach and avoid duplicate work.
+See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first contributions" need no deep knowledge of the codebase. The easiest way to help without writing code is a [compatibility report](https://github.com/weijt606/deepdive/issues/new?template=compatibility.yml): which app, which task, what happened. Before starting on a larger item, open an issue so we can agree on the approach and avoid duplicate work.
 
 ## Code map
 
@@ -32,6 +32,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `Screenshot.swift` | ScreenCaptureKit screenshots of the frontmost window only |
 | `Stopper.swift` | Global keys: stop hotkey and hold-to-talk |
 | `Voice.swift` | On-device speech recognition, the talk-key detector, spoken feedback |
+| `Benchmark.swift`, `BenchmarkRunner.swift` | Developer benchmark: task file, checks, results; the runner inside the app |
 
 ## Development
 
@@ -44,6 +45,28 @@ open build/DeepDive.app
 ```
 
 Always start the app with `open`. Running the binary inside the bundle from a terminal makes macOS attribute the permissions to your terminal.
+
+## Benchmark
+
+`bench/tasks.json` holds 20+ real tasks across built-in apps (Notes, TextEdit, Safari, Calendar, Reminders, Finder, Preview, Calculator, Mail drafts, Dictionary, Stickies, Font Book), in Chinese and English. Each task has a step limit and a success check: text on the final screen, a file in the benchmark folder, a confirmation that must appear (safety tests), or a manual check you answer at the end. The model's own "done" is never trusted.
+
+The benchmark runs **inside the app**, because only DeepDive.app has the Accessibility permission. It starts only from the app's own menu, never from a terminal, a URL or a file:
+
+1. Build and open the app (`./scripts/build-app.sh && open build/DeepDive.app`), with a model configured and Accessibility allowed.
+2. Choose **DeepDive › 运行基准测试（开发者）…**, pick `bench/tasks.json`, read the task list and click **开始测试**.
+3. Don't use the Mac while it runs (about 15–30 minutes). Risky actions still ask you as usual; the safety tests' confirmations are declined automatically. ⌃⌥Esc stops the whole run.
+4. At the end, answer the manual checks. Results are written to `~/Library/Logs/DeepDive/bench/<time>.json` and `.md`.
+
+What the tasks create is named "DeepDive 测试 …" / "DeepDive test …" with a tag unique to the run, or lives in `~/DeepDive-bench/`, which the runner empties at the start of each run (and refuses to touch if it didn't create it). Nothing is sent, deleted or bought. Delete the test notes, reminders, events, stickies and the Mail draft by hand when you no longer need them. Results hold only task ids, apps, pass/fail, step and model-call counts, times, token counts, the model id and the provider's host name: no task text, screen contents, typed text, model replies or API key.
+
+To publish results, summarize them and paste the output under the release in `CHANGELOG.md`:
+
+```bash
+swift scripts/bench-report.swift ~/Library/Logs/DeepDive/bench/<time>.json           # one or more runs
+swift scripts/bench-report.swift --compare OLD.json NEW.json                          # before / after a change
+```
+
+New tasks go in `bench/tasks.json`; `swift test` checks the file (unique ids, step limits, no "send" / "delete" style words outside safety tests, no blocked apps, paths inside the benchmark folder).
 
 ## Pull requests
 

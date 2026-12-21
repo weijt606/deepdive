@@ -229,6 +229,8 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate {
 final class LLMClient {
     let config: LLMConfig
     private let session: URLSession
+    /// Counts calls and tokens (benchmark only).
+    var meter: UsageMeter?
 
     init(config: LLMConfig) {
         self.config = config
@@ -287,7 +289,9 @@ final class LLMClient {
         var attempt = 0
         while true {
             do {
-                return try await chatOnce(messages: messages, tools: tools, onText: onText)
+                let reply = try await chatOnce(messages: messages, tools: tools, onText: onText)
+                meter?.record(reply: reply)  // streamed or not
+                return reply
             } catch {
                 if Task.isCancelled { throw CancellationError() }
                 let retryable: (reason: String, retryAfter: String?)?
