@@ -23,6 +23,7 @@ Real-time voice.
 - Model & API settings in the app (⌘,), opened automatically on first start: provider presets, a link to create a key, connection test with plain-language errors, model list. The key is stored in the Keychain; the config file and environment variables still work
 - After each round of actions, DeepDive waits until the app's interface stops changing (watched with `AXObserver`) instead of sleeping a fixed time; opening pages and apps waits the same way, with a cap. The wait time is written to the log (#10)
 - Opt-in voice confirmation for risky actions in spoken tasks (`DEEPDIVE_VOICE_CONFIRM=1`): a fixed spoken prompt, then up to five seconds of listening; only a clear "确认" / "yes" approves, and the dialog is always shown (#11)
+- Shortcuts follow the active keyboard layout (AZERTY, QWERTZ, Dvorak, "Dvorak – QWERTY ⌘", non-Latin layouts and more): `press_keys` reads the layout with `UCKeyTranslate` on every press, so ⌘Z presses the key that types Z rather than the US position. Command shortcuts use the layout's Command layer; a key that would type a different letter or digit is never used as a stand-in, and the US map is used only when no layout can be read (#14)
 - Redesigned app:
   - A floating status bar, visible in any app, shows listening (with a level meter and the live transcript), thinking, the current step, waiting for confirmation, done and errors
   - A setup checklist with one-click fixes for each permission and the on-device speech model
