@@ -41,7 +41,7 @@ If you handle personal data, customer data, or confidential work material, check
 - macOS Keychain: the API key you save in the app's settings (item "DeepDive API key"). It is sent only to the address you configured, which must be https (or http to this Mac); redirects to another server are not followed
 - App preferences: the model address, model name and screenshot switch you saved in the app
 - `~/.config/deepdive/config`, if you use it: your API key and settings (keep it at `chmod 600`)
-- App preferences: the apps you allowed with **始终允许** (bundle id, name and date). Review and remove them in **隐私与安全**
+- App preferences: the apps you allowed with **始终允许** (bundle id, name and date). Review and remove them in **隐私与安全**. They are a convenience, not a barrier: any program running as your user can change app preferences, and an approval is tied to the bundle id only
 - `~/Library/Application Support/DeepDive/history.json` (readable only by you), unless you turn task history off: for each task, the task text with secrets redacted, how it ended (done, failed, stopped, out of steps, interrupted), when it started, how long it took, the number of steps and whether you spoke it. Screen content, the model's answers and summaries, and text typed for you are never stored in it. At most 200 tasks are kept. Clear it with **清除历史** in the task history or in **隐私与安全**, or delete the file
 - `~/Library/Logs/DeepDive/deepdive.log` (readable only by you): your tasks and the actions taken, including the labels of what was clicked, with secrets redacted. Text typed for you is recorded only as its length. The model's reasoning, questions and summaries, raw API replies and screen snapshots are never written to it. Delete it at any time.
 
