@@ -34,8 +34,12 @@ final class Agent {
     /// Set when an action in the current batch already waited for the screen (opening a page or an app).
     private var settledByAction = false
     private var messages: [JSON] = []
-    private var screenMessageIndices: [Int] = []
     private var stripReasoning = false
+    /// Prompt tokens the conversation may use (`DEEPDIVE_CONTEXT_TOKENS`); see Context.
+    let contextBudget: Int
+    private var meter = TokenMeter()
+    /// Tokens used by the current run, for the log: reported where the API gives usage, estimated otherwise.
+    private var runPromptTokens = 0, runCompletionTokens = 0, runRequests = 0, runEstimated = false
     private var lastScreenshot: Screenshot?
     /// The user's own tasks in this conversation, and the sites they approved: opening any other site asks first.
     private var tasksText = ""
@@ -48,13 +52,13 @@ final class Agent {
         self.client = client
         self.policy = policy
         self.host = host
+        contextBudget = Context.budget(from: LLMConfig.normalized(Config.values()))
         reader = ScreenReader(policy: policy)
         reset()
     }
 
     func reset() {
         messages = [["role": "system", "content": .string(Tools.systemPrompt(vision: vision))]]
-        screenMessageIndices = []
         lastScreenshot = nil
         tasksText = ""
         approvedHosts = []
@@ -70,7 +74,20 @@ final class Agent {
 
     @discardableResult
     func run(task: String, interrupting: Bool = false) async -> RunOutcome {
-        if messages.count > 150 {
+        runPromptTokens = 0
+        runCompletionTokens = 0
+        runRequests = 0
+        runEstimated = false
+        let outcome = await runSteps(task: task, interrupting: interrupting)
+        if runRequests > 0 {
+            log(.timing, "本次任务 tokens：\(runEstimated ? "约 " : "")输入 \(runPromptTokens)，输出 \(runCompletionTokens)，共 \(runRequests) 次请求")
+        }
+        return outcome
+    }
+
+    private func runSteps(task: String, interrupting: Bool) async -> RunOutcome {
+        // Compaction keeps the conversation small; this is only a safety net.
+        if messages.count > Context.hardMessageCap {
             reset()
             log(.dim, "（对话太长，已清空之前的上下文）")
         }
@@ -180,6 +197,46 @@ final class Agent {
 
     private func callModel() async throws -> JSON {
         let tools = Tools.definitions(vision: vision)
+        let toolTokens = Context.estimateTokens(tools: tools)
+        compactIfNeeded(toolTokens: toolTokens)
+        let estimate = Context.estimateTokens(messages: messages) + toolTokens
+        let reply = try await sendToModel(tools: tools)
+        account(reply: reply, estimate: estimate)
+        return reply
+    }
+
+    /// Shrinks the conversation before a request that would come close to the context budget.
+    private func compactIfNeeded(toolTokens: Int) {
+        guard let plan = Context.plan(messages, fixedTokens: toolTokens, budget: contextBudget, meter: meter) else { return }
+        if let problem = Context.pairingProblem(in: plan.messages) {
+            log(.timing, "上下文压缩被放弃：\(problem)")
+            return
+        }
+        let removed = messages.count - plan.messages.count
+        messages = plan.messages
+        log(.dim, "（上下文较长，已把较早的步骤压缩成进度摘要）")
+        log(.timing, "压缩上下文：约 \(plan.before) → \(plan.after) tokens（预算 \(contextBudget)），去掉 \(removed) 条消息，保留最近 \(plan.keptSteps) 步")
+    }
+
+    /// Logs the request's token use (numbers only) and calibrates the estimate with reported usage.
+    private func account(reply: JSON, estimate: Int) {
+        runRequests += 1
+        if let usage = TokenUsage(reply["usage"]) {
+            meter.calibrate(estimated: estimate, actual: usage.prompt)
+            runPromptTokens += usage.prompt
+            runCompletionTokens += usage.completion
+            log(.timing, "请求 tokens：输入 \(usage.prompt)，输出 \(usage.completion)（估算 \(estimate)，预算 \(contextBudget)）")
+        } else {
+            let prompt = meter.calibrated(estimate)
+            let completion = Context.estimateTokens(message: cleaned(reply))
+            runEstimated = true
+            runPromptTokens += prompt
+            runCompletionTokens += completion
+            log(.timing, "请求 tokens：约输入 \(prompt)，输出 \(completion)（估算，接口未返回用量；预算 \(contextBudget)）")
+        }
+    }
+
+    private func sendToModel(tools: [JSON]) async throws -> JSON {
         let onRetry: (String, Int, TimeInterval) -> Void = { [weak self] reason, attempt, delay in
             self?.log(.warn, String(format: "模型服务繁忙（%@），%.0f 秒后重试（第 %d/%d 次）", reason, delay, attempt, LLMClient.retryDelays.count))
         }
@@ -224,10 +281,8 @@ final class Agent {
     }
 
     /// Adds the current screen state; older snapshots are replaced by a placeholder to keep the context small.
+    /// With vision on, the most recent screenshot stays while click_point can still use it.
     private func attachScreen(image: String?) async {
-        for i in screenMessageIndices {
-            messages[i] = ["role": "user", "content": "(Earlier screen state omitted.)"]
-        }
         var snap = reader.snapshot()
         if snap.retryAfterEnabling, !Task.isCancelled {
             // A Chromium or Electron app builds its accessibility tree only once asked: give it a moment.
@@ -237,27 +292,12 @@ final class Agent {
             snap = reader.snapshot()
         }
         if let reason = snap.blockedReason { log(.warn, "🔒 \(reason)，内容不会发给模型。") }
-        let snapshot = "Current screen:\n" + snap.text
-        screenMessageIndices = [messages.count]
-        if let image {
-            messages.append([
-                "role": "user",
-                "content": [
-                    ["type": "text", "text": .string(snapshot)],
-                    ["type": "image_url", "image_url": ["url": .string(image)]],
-                ],
-            ])
-        } else {
-            messages.append(["role": "user", "content": .string(snapshot)])
-        }
+        messages = Context.withNewScreen(messages, snapshot: snap.text, image: image,
+                                         keepLastImage: vision && lastScreenshot != nil)
     }
 
     static func stripThinking(_ text: String) -> String {
-        var s = text
-        while let start = s.range(of: "<think>"), let end = s.range(of: "</think>", range: start.upperBound..<s.endIndex) {
-            s.removeSubrange(start.lowerBound..<end.upperBound)
-        }
-        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        Context.stripThinking(text)
     }
 
     // MARK: - Actions
