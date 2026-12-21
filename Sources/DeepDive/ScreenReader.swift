@@ -4,7 +4,7 @@ import ApplicationServices
 struct UIElementInfo {
     let id: Int
     let pid: pid_t
-    let element: AXUIElement
+    let element: ElementHandle
     let role: String
     let label: String
     let frame: CGRect
@@ -277,7 +277,7 @@ final class ScreenReader {
             nextID += 1
             let title = Self.clean(titles[i])
             elements[id] = UIElementInfo(
-                id: id, pid: lastPID ?? 0, element: item, role: "AXMenuBarItem", label: title, frame: frame,
+                id: id, pid: lastPID ?? 0, element: ElementHandle(raw: item), role: "AXMenuBarItem", label: title, frame: frame,
                 display: "[\(id)] MenuBarItem \"\(Self.truncate(title, 40))\"")
             entries.append(.init(id: id, title: title, open: isOpen))
         }
@@ -316,7 +316,7 @@ final class ScreenReader {
             nextID += 1
             let frame = Self.frame(of: w) ?? .zero
             elements[id] = UIElementInfo(
-                id: id, pid: pid, element: w, role: "AXWindow", label: Self.clean(title), frame: frame,
+                id: id, pid: pid, element: ElementHandle(raw: w), role: "AXWindow", label: Self.clean(title), frame: frame,
                 display: "[\(id)] Window \"\(Self.truncate(Self.clean(title), 60))\"")
             out.append(.init(id: id, title: title, kind: kind))
         }
@@ -414,7 +414,7 @@ final class ScreenReader {
             nextID += 1
             let text = a.role == "AXStaticText" ? Self.clean(Self.valueString(a.value) ?? label) : label
             elements[id] = UIElementInfo(
-                id: id, pid: lastPID ?? 0, element: el, role: a.role, label: text, frame: frame, display: "[\(id)] \(line)")
+                id: id, pid: lastPID ?? 0, element: ElementHandle(raw: el), role: a.role, label: text, frame: frame, display: "[\(id)] \(line)")
             lines.append("[\(id)] \(line)")
             if !text.isEmpty { passText = text }
         }

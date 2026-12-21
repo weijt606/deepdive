@@ -1,5 +1,5 @@
-import AppKit
-import ApplicationServices
+import CoreGraphics
+import Foundation
 
 enum LogKind {
     case user, info, dim, action, warn, error, success
@@ -30,12 +30,11 @@ final class Agent {
     weak var host: AgentHost?
     /// Per-app consent (see Consent.swift); nil means apps are not asked about (tests, diagnostics).
     var consent: ConsentGate? {
-        didSet { reader.consent = consent }
+        didSet { backend.consent = consent }
     }
 
-    private let reader: ScreenReader
-    private let input = InputController()
-    private let settle = UISettle()
+    /// The desktop being operated (see DesktopBackend).
+    let backend: DesktopBackend
     /// Set when an action in the current batch already waited for the screen (opening a page or an app).
     private var settledByAction = false
     private var messages: [JSON] = []
@@ -51,14 +50,14 @@ final class Agent {
     private var approvedHosts: Set<String> = []
     /// Screenshots need both the setting and the Screen Recording permission; without the permission the
     /// screenshot tools are not offered at all, so the model doesn't waste steps on them.
-    private var vision: Bool { client.config.vision && CGPreflightScreenCaptureAccess() }
+    private var vision: Bool { client.config.vision && backend.canCaptureScreen }
 
-    init(client: LLMClient, policy: Policy, host: AgentHost?) {
+    init(client: LLMClient, policy: Policy, host: AgentHost?, backend: DesktopBackend? = nil) {
         self.client = client
         self.policy = policy
         self.host = host
         contextBudget = Context.budget(from: LLMConfig.normalized(Config.values()))
-        reader = ScreenReader(policy: policy)
+        self.backend = backend ?? MacBackend(policy: policy)
         reset()
     }
 
@@ -102,7 +101,7 @@ final class Agent {
         messages[0] = ["role": "system", "content": .string(Tools.systemPrompt(vision: vision))]
         messages.append(["role": "user", "content": .string(Self.taskMessage(task, interrupting: interrupting))])
         // AXEnhancedUserInterface is switched on only while a task runs (see ScreenReader).
-        defer { reader.restoreAccessibilityFlags() }
+        defer { backend.taskEnded() }
         await askConsentForFrontmost()
         await attachScreen(image: nil)
 
@@ -138,7 +137,7 @@ final class Agent {
             var finished = false
             var halted = false
             var image: String?
-            settle.prepare()
+            backend.prepareToSettle()
             settledByAction = false
             for call in calls {
                 let id = call["id"]?.string ?? ""
@@ -162,16 +161,16 @@ final class Agent {
             }
 
             if finished {
-                settle.detach()
+                backend.stopWatching()
                 return .finished
             }
             if Task.isCancelled {
-                settle.detach()
+                backend.stopWatching()
                 return stopped()
             }
             // A page or app that was just opened has been waited for already, and nothing ran after it.
             if halted && settledByAction {
-                settle.detach()
+                backend.stopWatching()
             } else {
                 await waitForUI(.afterActions)
             }
@@ -185,7 +184,7 @@ final class Agent {
 
     /// Waits until the interface stops changing (see UISettle) and logs how long that took.
     private func waitForUI(_ timing: UISettle.Timing) async {
-        guard let result = try? await settle.wait(timing) else { return }
+        guard let result = try? await backend.waitUntilSettled(timing) else { return }
         let note = !result.observed ? L("fixed wait", "固定等待") : result.settled ? L("\(result.changes) changes", "\(result.changes) 处变化") : L("still changing at the time limit", "到上限仍在变化")
         log(.timing, String(format: L("UI settled in %.2fs (%@)", "界面稳定 %.2fs（%@）"), result.seconds, note))
     }
@@ -290,13 +289,13 @@ final class Agent {
     /// Adds the current screen state; older snapshots are replaced by a placeholder to keep the context small.
     /// With vision on, the most recent screenshot stays while click_point can still use it.
     private func attachScreen(image: String?) async {
-        var snap = reader.snapshot()
+        var snap = backend.snapshot()
         if snap.retryAfterEnabling, !Task.isCancelled {
             // A Chromium or Electron app builds its accessibility tree only once asked: give it a moment.
             log(.timing, L("Accessibility was just switched on in this web-based app; reading again shortly", "网页类应用刚开启辅助功能，稍等后重新读取"))
-            settle.prepare()
+            backend.prepareToSettle()
             await waitForUI(.afterEnablingAccessibility)
-            snap = reader.snapshot()
+            snap = backend.snapshot()
         }
         if let reason = snap.blockedReason { log(.warn, L("🔒 \(reason). Its content is not sent to the model.", "🔒 \(reason)，内容不会发给模型。")) }
         messages = Context.withNewScreen(messages, snapshot: snap.text, image: image,
@@ -329,9 +328,9 @@ final class Agent {
                 let double = args["double"]?.bool ?? false
                 let what = L("\(double ? "Double-click" : "Click") \(el.display)", "\(double ? "双击" : "点击") \(el.display)")
                 // A double-click in Finder opens the file, and a script or app there could run.
-                let opensFile = Self.frontmostIsFinder() && (double || Self.isOpenMenuItem(role: el.role, label: el.label))
+                let opensFile = frontmostIsFinder() && (double || Self.isOpenMenuItem(role: el.role, label: el.label))
                 // A menu item does what its shortcut does: judge it like that shortcut, and like the submenu it is in.
-                let menuRisk = el.role.contains("MenuItem") ? Self.menuItemRisk(el.element) : nil
+                let menuRisk = el.role.contains("MenuItem") ? menuItemRisk(el.element) : nil
                 var shown = opensFile ? what + L(" (opens a file in Finder)", "（在访达里打开文件）") : what
                 if let menuRisk { shown += "（\(menuRisk)）" }
                 try await approve(shown, risky: risky || opensFile || menuRisk != nil || Policy.looksRisky(el.label))
@@ -347,25 +346,25 @@ final class Agent {
                 var what = L("Type \"\(LogPrivacy.typed(ScreenReader.truncate(text, 60)))\"", "输入 \"\(LogPrivacy.typed(ScreenReader.truncate(text, 60)))\"")
                 if let el { what += L(" into \(el.display)", " 到 \(el.display)") }
                 if submit { what += L(" and press Return", " 并回车") }
-                let target = el?.element ?? currentPID().flatMap(ScreenReader.focusedElement)
+                let target = el.map { backend.summary(of: $0.element) } ?? currentPID().flatMap(backend.focusedElement)
                 let submitRisky = submit && !(target.map(Self.isSearchField) ?? false)
                 try await approve(what, risky: risky || submitRisky)
                 log(.action, what)
                 if let el { try await focus(el) }
                 if args["replace"]?.bool ?? false {
                     try Task.checkCancellation()
-                    try input.press(combo: "cmd+a")
+                    try backend.press(combo: "cmd+a")
                     try await Task.sleep(nanoseconds: 50_000_000)
                 }
                 let typingPID = currentPID()
-                try input.type(text, stillInFront: { [weak self] in typingPID != nil && self?.currentPID() == typingPID })
+                try backend.type(text, stillInFront: { [weak self] in typingPID != nil && self?.currentPID() == typingPID })
                 if submit {
                     // Stopped after the last character: don't send the message.
                     try Task.checkCancellation()
                     guard typingPID != nil, currentPID() == typingPID else {
                         throw ToolError("Another app came to the front while typing; did not press Return.")
                     }
-                    input.press(code: KeyMap.returnKey)
+                    backend.pressReturn()
                 }
                 // Submitting usually changes the page or sends something: look again first.
                 return Outcome(text: "Typed \(text.count) characters\(submit ? " and pressed Return" : "").", halt: submit)
@@ -375,23 +374,23 @@ final class Agent {
                 let what = L("Press \(keys)", "按键 \(keys)")
                 let isEnter = Self.isEnterCombo(keys)
                 var keyRisky = Self.isDestructiveCombo(keys) || Self.isLauncherCombo(keys)
-                    || (Self.frontmostIsFinder() && Self.isOpenCombo(keys))
+                    || (frontmostIsFinder() && Self.isOpenCombo(keys))
                 if isEnter {
                     // Cmd/Ctrl+Return is the usual "send" shortcut; plain Return is safe only in a search or address field.
                     let modified = keys.lowercased().contains("cmd") || keys.lowercased().contains("command")
                         || keys.lowercased().contains("ctrl") || keys.lowercased().contains("control")
-                    let focused = currentPID().flatMap(ScreenReader.focusedElement)
+                    let focused = currentPID().flatMap(backend.focusedElement)
                     keyRisky = modified || !(focused.map(Self.isSearchField) ?? false)
                 }
                 try await approve(what, risky: risky || keyRisky)
                 log(.action, what)
-                try input.press(combo: keys)
+                try backend.press(combo: keys)
                 return Outcome(text: "Pressed \(keys).", halt: isEnter)
 
             case "focus_window":
                 let el = try element(args, window: true)
                 log(.action, L("Switch to window \(el.display)", "切换到窗口 \(el.display)"))
-                guard ScreenReader.raise(window: el.element) else {
+                guard backend.raise(window: el.element) else {
                     throw ToolError("Could not bring that window to the front.")
                 }
                 // Another window is now in front: look at it before doing anything else.
@@ -402,10 +401,9 @@ final class Agent {
                 guard Policy.isPlainAppName(app) else {
                     throw ToolError("open_app takes an app name such as 'Notes', not a path.")
                 }
-                guard let appURL = Policy.installedApp(named: app) else {
+                guard let (appURL, bundleID) = backend.installedApp(named: app) else {
                     throw ToolError("No app named '\(app)' in /Applications, /System/Applications or ~/Applications. Use the app's English name.")
                 }
-                let bundleID = Bundle(url: appURL)?.bundleIdentifier
                 if let reason = policy.appBlockReason(bundleID: bundleID, name: app) {
                     throw ToolError("Blocked: \(reason). You may not open or operate it.")
                 }
@@ -432,8 +430,8 @@ final class Agent {
                 try await approve(L("Open URL \(ScreenReader.truncate(s, 200))", "打开网址 \(ScreenReader.truncate(s, 200))"), risky: risky || !known, recheck: false)
                 approvedHosts.insert(host)
                 log(.action, L("Open URL \(s)", "打开网址 \(s)"))
-                settle.prepare()
-                guard NSWorkspace.shared.open(url) else { throw ToolError("Could not open \(s)") }
+                backend.prepareToSettle()
+                guard backend.open(url) else { throw ToolError("Could not open \(s)") }
                 await waitForUI(.afterOpeningURL)
                 settledByAction = true
                 try Task.checkCancellation()
@@ -443,7 +441,7 @@ final class Agent {
                 let dir = args["direction"]?.string ?? "down"
                 let steps = min(max(args["amount"]?.int ?? 5, 1), 30)
                 let target = try args["element_id"].map { _ in try element(args) }
-                let point = target.map { center($0) } ?? reader.windowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
+                let point = target.map { center($0) } ?? backend.windowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
                 guard let point else { throw ToolError("Nothing to scroll") }
                 try checkPointBelongsToFrontmost(point)
                 let (dx, dy): (Int32, Int32) = switch dir {
@@ -453,7 +451,7 @@ final class Agent {
                 default: (0, -3)
                 }
                 log(.action, L("Scroll \(dir) ×\(steps)", "滚动 \(dir) ×\(steps)"))
-                try input.scroll(at: point, dx: dx, dy: dy, steps: steps)
+                try backend.scroll(at: point, dx: dx, dy: dy, steps: steps)
                 return Outcome(text: "Scrolled \(dir).")
 
             case "wait":
@@ -464,9 +462,9 @@ final class Agent {
 
             case "screenshot":
                 guard vision else { throw ToolError("Screenshots are not available with this model.") }
-                guard let pid = reader.lastPID else { throw ToolError("No app to capture") }
+                guard let pid = backend.lastPID else { throw ToolError("No app to capture") }
                 log(.action, L("Screenshot (current window only)", "截图（只截当前窗口）"))
-                let shot = try await Screenshot.captureWindow(pid: pid)
+                let shot = try await backend.captureWindow(pid: pid)
                 lastScreenshot = shot
                 return Outcome(text: "Screenshot of the frontmost window (\(shot.width)x\(shot.height) px) is attached to the next message. click_point uses this image's pixel coordinates.", image: shot.dataURL)
 
@@ -483,10 +481,10 @@ final class Agent {
                 let double = args["double"]?.bool ?? false
                 var what = L("\(double ? "Double-click" : "Click") at screenshot point (\(Int(x)), \(Int(y)))", "\(double ? "双击" : "点击") 截图坐标 (\(Int(x)), \(Int(y)))")
                 if !hitLabel.isEmpty { what += " \"\(ScreenReader.truncate(hitLabel, 40))\"" }
-                let opensFile = double && Self.frontmostIsFinder()
+                let opensFile = double && frontmostIsFinder()
                 try await approve(opensFile ? what + L(" (opens a file in Finder)", "（在访达里打开文件）") : what, risky: risky || opensFile || Policy.looksRisky(hitLabel))
                 log(.action, what)
-                input.click(at: p, double: double)
+                backend.click(at: p, double: double)
                 return Outcome(text: "Clicked at (\(Int(x)), \(Int(y))).")
 
             case "ask_user":
@@ -529,14 +527,14 @@ final class Agent {
         guard recheck else { return }
         // The dialog took focus; wait until the target app is back in front, then check everything again.
         for _ in 0..<20 {
-            if let pid = currentPID(), pid == reader.lastPID { break }
+            if let pid = currentPID(), pid == backend.lastPID { break }
             try await Task.sleep(nanoseconds: 75_000_000)
         }
         try Task.checkCancellation()
         try guardFrontmost()
     }
 
-    private func currentPID() -> pid_t? { ScreenReader.frontmostPID() }
+    private func currentPID() -> pid_t? { backend.frontmostPID() }
 
     /// Refuses to send input unless the app (and web page) in front is the allowed one the latest
     /// snapshot showed. Fails closed when the frontmost app can't be determined.
@@ -545,19 +543,19 @@ final class Agent {
         if pid == getpid() {
             throw ToolError("The DeepDive window is in front. Switch to the target app with open_app first.")
         }
-        let app = NSRunningApplication(processIdentifier: pid)
-        if let reason = policy.appBlockReason(bundleID: app?.bundleIdentifier, name: app?.localizedName) {
+        let app = backend.app(pid: pid)
+        if let reason = policy.appBlockReason(bundleID: app?.bundleID, name: app?.name) {
             throw ToolError("Blocked: \(reason). You may not operate it.")
         }
         if let reason = consentBlockReason(app) { throw ToolError("Blocked: \(reason). You may not operate it.") }
         if FloatingPanel.hasKeyboardFocus {
             throw ToolError("The DeepDive panel has keyboard focus, so input would go there; not acting. Wait for the new snapshot.")
         }
-        guard pid == reader.lastPID else {
+        guard pid == backend.lastPID else {
             throw ToolError("The app in front changed since the last snapshot. Wait for the new snapshot before acting.")
         }
-        if let expected = reader.lastPageKeys {
-            let now = ScreenReader.topWebAreaURLs(pid: pid)
+        if let expected = backend.lastPageKeys {
+            let now = backend.pageURLs(pid: pid)
             for url in now {
                 if let reason = policy.urlBlockReason(url) { throw ToolError("Blocked: \(reason). You may not operate it.") }
             }
@@ -574,19 +572,19 @@ final class Agent {
     /// not on DeepDive or a blocked app lying on top. Returns the label of the element there.
     @discardableResult
     private func checkPointBelongsToFrontmost(_ point: CGPoint) throws -> String {
-        guard let (hit, owner) = ScreenReader.element(at: point) else {
+        guard let (hit, owner) = backend.element(at: point) else {
             throw ToolError("Nothing to act on at that point.")
         }
         guard owner == currentPID(), owner != getpid() else {
             throw ToolError("That point is covered by another app's window; not acting.")
         }
-        return ScreenReader.summary(of: hit).text
+        return hit.text
     }
 
     /// The element an action targets. Window ids (from the "Other windows" line) are only for focus_window.
     private func element(_ args: JSON, window: Bool = false) throws -> UIElementInfo {
         guard let id = args["element_id"]?.int else { throw ToolError("element_id is required") }
-        guard let el = reader.elements[id] else {
+        guard let el = backend.elements[id] else {
             throw ToolError("Element [\(id)] is not in the latest snapshot. Use ids from the most recent screen.")
         }
         guard el.pid == currentPID() else {
@@ -602,8 +600,7 @@ final class Agent {
     }
 
     /// Search and address fields, where pressing Return only searches or navigates.
-    private static func isSearchField(_ el: AXUIElement) -> Bool {
-        let info = ScreenReader.summary(of: el)
+    private static func isSearchField(_ info: ElementSummary) -> Bool {
         if info.subrole == "AXSearchField" { return true }
         guard ["AXTextField", "AXComboBox"].contains(info.role) else { return false }
         let t = info.text.lowercased()
@@ -628,35 +625,16 @@ final class Agent {
         return parts.contains("space") && !parts.isDisjoint(with: modifiers)
     }
 
-    /// A menu item that opens the selection, such as Finder's File → Open.
     /// Why clicking this menu item needs confirmation, or nil: its shortcut is one that asks first
     /// (⌘⌫, ⌘O in Finder, launcher keys), or it sits in an "Open With" or "Services" submenu.
-    static func menuItemRisk(_ item: AXUIElement) -> String? {
-        func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
-            var v: AnyObject?
-            return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+    private func menuItemRisk(_ item: ElementHandle) -> String? {
+        let info = backend.menuItem(item)
+        if let combo = info.shortcut {
+            if Self.isDestructiveCombo(combo) { return L("same as \(combo)", "相当于 \(combo)") }
+            if Self.isLauncherCombo(combo) { return L("same as \(combo)", "相当于 \(combo)") }
+            if frontmostIsFinder(), Self.isOpenCombo(combo) { return L("opens a file in Finder", "在访达里打开文件") }
         }
-        if let combo = menuShortcut(
-            char: attr(item, "AXMenuItemCmdChar") as? String,
-            virtualKey: (attr(item, "AXMenuItemCmdVirtualKey") as? NSNumber)?.intValue,
-            glyph: (attr(item, "AXMenuItemCmdGlyph") as? NSNumber)?.intValue,
-            modifiers: (attr(item, "AXMenuItemCmdModifiers") as? NSNumber)?.intValue)
-        {
-            if isDestructiveCombo(combo) { return L("same as \(combo)", "相当于 \(combo)") }
-            if isLauncherCombo(combo) { return L("same as \(combo)", "相当于 \(combo)") }
-            if frontmostIsFinder(), isOpenCombo(combo) { return L("opens a file in Finder", "在访达里打开文件") }
-        }
-        var titles: [String] = []
-        var el: AXUIElement? = item
-        for _ in 0..<8 {
-            guard let current = el, let parent = attr(current, kAXParentAttribute as String),
-                  CFGetTypeID(parent) == AXUIElementGetTypeID()
-            else { break }
-            let p = parent as! AXUIElement
-            if let t = attr(p, kAXTitleAttribute as String) as? String { titles.append(t) }
-            el = p
-        }
-        if let sub = titles.first(where: isRiskySubmenu) { return L("an item in the “\(sub)” menu", "「\(sub)」菜单里的项目") }
+        if let sub = info.parentTitles.first(where: Self.isRiskySubmenu) { return L("an item in the “\(sub)” menu", "「\(sub)」菜单里的项目") }
         return nil
     }
 
@@ -691,6 +669,7 @@ final class Agent {
         return (parts + [key]).joined(separator: "+")
     }
 
+    /// A menu item that opens the selection, such as Finder's File → Open.
     static func isOpenMenuItem(role: String, label: String) -> Bool {
         let l = label.lowercased()
         return role.contains("MenuItem") && (l.contains("open") || l.contains("打开"))
@@ -703,8 +682,8 @@ final class Agent {
         return cmd && !parts.isDisjoint(with: ["o", "down", "downarrow", "arrowdown"])
     }
 
-    static func frontmostIsFinder() -> Bool {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
+    private func frontmostIsFinder() -> Bool {
+        backend.activeApp()?.bundleID == "com.apple.finder"
     }
 
     /// Whether the user named this site in a task.
@@ -722,74 +701,37 @@ final class Agent {
     }
 
     private func center(_ el: UIElementInfo) -> CGPoint {
-        let f = ScreenReader.currentFrame(of: el.element) ?? el.frame
+        let f = backend.frame(of: el.element) ?? el.frame
         return CGPoint(x: f.midX, y: f.midY)
     }
 
     private func click(_ el: UIElementInfo, double: Bool) throws -> String {
-        if el.role == "AXMenuBarItem", !double {
-            // The app may answer only after its menu closes, so the press can time out although the menu
-            // opened; a mouse click on top of that would close it again. Check whether it is open instead.
-            AXUIElementSetMessagingTimeout(el.element, 0.5)
-            let result = AXUIElementPerformAction(el.element, kAXPressAction as CFString)
-            if result == .success || ScreenReader.copyBool(el.element, kAXSelectedAttribute) == true {
-                return "Opened menu \(el.display)."
-            }
-        }
+        if el.role == "AXMenuBarItem", !double, backend.openMenu(el.element) { return "Opened menu \(el.display)." }
         let noPress: Set<String> = ["AXStaticText", "AXImage", "AXHeading", "AXTextField", "AXTextArea"]
-        if !double, !noPress.contains(el.role) {
-            var names: CFArray?
-            if AXUIElementCopyActionNames(el.element, &names) == .success,
-               let actions = names as? [String], actions.contains(kAXPressAction),
-               AXUIElementPerformAction(el.element, kAXPressAction as CFString) == .success
-            {
-                return "Pressed \(el.display)."
-            }
-        }
+        if !double, !noPress.contains(el.role), backend.press(el.element) { return "Pressed \(el.display)." }
         let p = center(el)
         try checkPointBelongsToFrontmost(p)
-        input.click(at: p, double: double)
+        backend.click(at: p, double: double)
         return "Clicked \(el.display)."
     }
 
     private func focus(_ el: UIElementInfo) async throws {
-        let result = AXUIElementSetAttributeValue(el.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        if result != .success {
+        if !backend.focus(el.element) {
             let p = center(el)
             try checkPointBelongsToFrontmost(p)
-            input.click(at: p)
+            backend.click(at: p, double: false)
         }
         try await Task.sleep(nanoseconds: 150_000_000)
     }
 
     private func openApp(_ appURL: URL, name: String) async throws -> String {
         let before = currentPID()
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        p.arguments = [appURL.path]
-        let err = Pipe()
-        p.standardError = err
-        p.standardOutput = FileHandle.nullDevice
-        // `open` usually returns at once; wait for it without blocking, and give up if the task is stopped.
-        let exited = LockedFlag()
-        p.terminationHandler = { _ in exited.set() }
-        try p.run()
-        while !exited.isSet {
-            if Task.isCancelled {
-                p.terminate()
-                throw CancellationError()
-            }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        guard p.terminationStatus == 0 else {
-            let msg = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            throw ToolError("Could not open app '\(name)'. \(msg.trimmingCharacters(in: .whitespacesAndNewlines))")
-        }
+        try await backend.launch(appURL, name: name)
         // Wait until the app is in front.
         for _ in 0..<30 {
             try Task.checkCancellation()
             if let pid = currentPID(), pid != before { break }
-            if let front = NSWorkspace.shared.frontmostApplication?.localizedName,
+            if let front = backend.activeApp()?.name,
                front.localizedCaseInsensitiveContains(name) { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
@@ -797,8 +739,8 @@ final class Agent {
         settledByAction = true
         try Task.checkCancellation()
         // Check what actually came to the front, in case the name resolved to something unexpected.
-        if let pid = currentPID(), let app = NSRunningApplication(processIdentifier: pid),
-           let reason = policy.appBlockReason(bundleID: app.bundleIdentifier, name: app.localizedName)
+        if let pid = currentPID(), let app = backend.app(pid: pid),
+           let reason = policy.appBlockReason(bundleID: app.bundleID, name: app.name)
         {
             throw ToolError("Blocked: \(reason). You may not operate it.")
         }
