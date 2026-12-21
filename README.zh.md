@@ -22,7 +22,11 @@ DeepDive 是一个开源的 Mac 应用，替你操作电脑：用自然语言输
 
 ## 快速开始
 
-**1. 构建**（需要 macOS 14 及以上和 Xcode）
+**1. 下载或构建**
+
+从[最新发布](https://github.com/weijt606/deepdive/releases/latest)下载 `DeepDive-<版本>.zip`，解压后把 `DeepDive.app` 拖进“应用程序”。发布包同时支持 Apple 芯片和 Intel，但**没有经过 Apple 公证**（项目还没有 Apple 开发者证书）：第一次打开会被 macOS 拦下，到「系统设置 → 隐私与安全性」里点**仍要打开**。可以用发布页上的 `.sha256` 文件核对下载的 zip。
+
+也可以自己构建（需要 macOS 14 及以上和 Xcode）：
 
 ```bash
 git clone https://github.com/weijt606/deepdive.git
@@ -33,7 +37,7 @@ cd deepdive
 **2. 打开 App，填入 API key**
 
 ```bash
-open build/DeepDive.app
+open build/DeepDive.app       # 或者从“应用程序”里打开 DeepDive
 ```
 
 第一次打开时会弹出**模型与 API 设置**：选服务商（DeepSeek 官方、Nebius，或任何兼容 OpenAI 接口的服务），粘贴 API key，点**测试连接**，再点**保存**。每个服务商旁边都有创建 key 的链接。key 存在 macOS 钥匙串里。之后可以按 ⌘, 或点窗口顶部的模型名称重新打开设置。
@@ -201,7 +205,7 @@ DeepDive 是**回合式 computer use**：你输入或说出任务，它看一眼
 - [ ] 中英文界面（目前 App 里只有中文）
 - [ ] 菜单栏应用、悬浮面板和任务历史
 - [ ] 按应用授权（“允许 DeepDive 这次操作邮件”）
-- [ ] 签名并公证的发布包、Homebrew Cask、自动更新
+- [ ] 签名并公证的发布包、Homebrew Cask、自动更新（未签名的发布包已经可以下载）
 
 ### 探索中
 - [ ] Windows（UI Automation）和 Linux（AT-SPI）版本，核心循环已经和 macOS 代码分开

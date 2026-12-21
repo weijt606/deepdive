@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased (0.1.0)
+## Unreleased
+
+- Release builds: pushing a version tag builds DeepDive.app for Apple silicon and Intel (ad-hoc signed, not notarized) and attaches a zip with its SHA-256 to a draft GitHub release; `DEEPDIVE_UNIVERSAL=1 ./scripts/build-app.sh` builds the same locally (#20)
+- CI actions are pinned to a commit
+
+## 0.1.0 (2026-12-21)
 
 Real-time voice.
 

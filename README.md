@@ -22,7 +22,11 @@ DeepDive is an open-source Mac app that operates your computer for you. Type a t
 
 ## Quick start
 
-**1. Build** (macOS 14+ and Xcode required)
+**1. Download or build**
+
+Download `DeepDive-<version>.zip` from the [latest release](https://github.com/weijt606/deepdive/releases/latest), unzip it and move `DeepDive.app` to Applications. Release builds run on Apple silicon and Intel but are **not notarized** (there is no Apple Developer ID yet): the first time you open it, macOS blocks it. Go to System Settings → Privacy & Security and click **Open Anyway**. You can compare the zip with the `.sha256` file on the release page.
+
+Or build it yourself (macOS 14+ and Xcode required):
 
 ```bash
 git clone https://github.com/weijt606/deepdive.git
@@ -33,7 +37,7 @@ cd deepdive
 **2. Open the app and add your API key**
 
 ```bash
-open build/DeepDive.app
+open build/DeepDive.app       # or open DeepDive from Applications
 ```
 
 On first start, DeepDive opens **Model & API settings**: pick a provider (DeepSeek, Nebius or any OpenAI-compatible endpoint), paste your API key, click **Test connection**, then **Save**. Each provider has a link to the page where you create a key. The key is stored in the macOS Keychain. You can reopen the settings with ⌘, or by clicking the model name at the top of the window.
@@ -201,7 +205,7 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 - [ ] English and Chinese UI (the app's strings are Chinese only today)
 - [ ] Menu bar app with a floating panel and task history
 - [ ] Per-app consent ("allow DeepDive to operate Mail this time")
-- [ ] Signed and notarized releases, Homebrew cask, automatic updates
+- [ ] Signed and notarized releases, Homebrew cask, automatic updates (unsigned release builds are available now)
 
 ### Exploring
 - [ ] Windows (UI Automation) and Linux (AT-SPI) backends; the agent loop is already separate from the macOS code
