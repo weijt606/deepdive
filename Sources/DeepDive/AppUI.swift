@@ -9,6 +9,10 @@ struct ContentView: View {
         VStack(spacing: 0) {
             Header(model: model)
             Divider()
+            if let progress = model.benchProgress {
+                BenchBanner(text: progress)
+                Divider()
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
@@ -46,6 +50,24 @@ struct ContentView: View {
         .background(EmptyView().sheet(isPresented: $model.showHistory) { HistoryListView(history: model.history) })
         .background(EmptyView().sheet(isPresented: $model.showPrivacy) { PrivacySettingsView(model: model) })
         .onAppear { model.openMainWindow = { openWindow(id: "main") } }
+    }
+}
+
+/// Shown while the developer benchmark runs.
+private struct BenchBanner: View {
+    var text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "gauge.with.dots.needle.67percent")
+            Text(text).lineLimit(1)
+            Spacer()
+            Text("⌃⌥Esc 停止").foregroundStyle(.secondary)
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(Color.accentColor.opacity(0.12))
     }
 }
 
@@ -505,6 +527,11 @@ struct DeepDiveApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("模型与 API 设置…") { model.showSettings = true }
                     .keyboardShortcut(",", modifiers: .command)
+            }
+            CommandGroup(after: .appSettings) {
+                // Developers only: runs the task file you pick, after listing every task for confirmation.
+                Button("运行基准测试（开发者）…") { model.runBenchmark() }
+                    .disabled(model.running || !model.canRun)
             }
         }
 

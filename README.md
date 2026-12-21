@@ -199,7 +199,7 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 - [x] Voice confirmation for risky actions (opt-in; button confirmation stays the default)
 
 ### 0.2.0: Reliability
-- [ ] A benchmark of 20+ real tasks across common apps, with success rate and time reported per release
+- [ ] A benchmark of 20+ real tasks across common apps, with success rate and time reported per release: harness ready ([#12](https://github.com/weijt606/deepdive/issues/12), see [CONTRIBUTING](CONTRIBUTING.md#benchmark)), first results pending
 - [ ] Read the menu bar and multiple windows
 - [x] Non-US keyboard layouts for shortcuts (`UCKeyTranslate`, [#14](https://github.com/weijt606/deepdive/issues/14))
 - [ ] Better coverage of Chrome, Electron and other web-based apps
@@ -219,7 +219,7 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 - [ ] Reusable task "skills" and MCP integration
 
 ### Good first contributions
-- Try DeepDive on the apps you use and file what worked and what didn't
+- Try DeepDive on the apps you use and file what worked and what didn't with a [compatibility report](https://github.com/weijt606/deepdive/issues/new?template=compatibility.yml)
 - Propose apps or sites for the default blocklist, with a reason
 - Add unit tests for logic that needs no permissions (policy, parsing, redaction)
 - Translate the UI strings

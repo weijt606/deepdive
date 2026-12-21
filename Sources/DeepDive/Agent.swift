@@ -25,7 +25,8 @@ enum RunOutcome: Equatable {
 final class Agent {
     let client: LLMClient
     let policy: Policy
-    let maxSteps = 40
+    /// Model rounds per task; the benchmark sets its own limit per task.
+    var maxSteps = 40
     weak var host: AgentHost?
     /// Per-app consent (see Consent.swift); nil means apps are not asked about (tests, diagnostics).
     var consent: ConsentGate? {

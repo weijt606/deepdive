@@ -143,6 +143,10 @@ final class AppModel: ObservableObject, AgentHost {
     /// The last result and error of the running task, for the status bar.
     private var lastSuccess: String?
     private var lastError: String?
+    /// Set while the developer benchmark runs (see BenchmarkRunner); `running` is set too.
+    private(set) var benchmarking = false
+    /// The benchmark's progress, shown in the window.
+    @Published var benchProgress: String?
 
     var activity: Activity {
         if setup.contains(where: { $0.required && !$0.ok }) { return .setupNeeded }
@@ -329,6 +333,10 @@ final class AppModel: ObservableObject, AgentHost {
     /// Runs a task. If one is already running, it is cancelled and the new instruction continues the conversation.
     private func start(_ text: String, viaVoice: Bool, interrupting: Bool = false) {
         guard let agent else { return flash(.failed("还没有配置 API key"), seconds: 4) }
+        guard !benchmarking else {
+            addLog(.warn, "基准测试正在运行，按 ⌃⌥Esc 停止后再输入任务。")
+            return flash(.failed("基准测试正在运行"), seconds: 3)
+        }
         let interrupting = interrupting || stoppedForVoice
         stoppedForVoice = false
         guard trusted else {
@@ -419,6 +427,35 @@ final class AppModel: ObservableObject, AgentHost {
     static func applyMenuBarOnly(_ on: Bool) {
         NSApp.setActivationPolicy(on ? .accessory : .regular)
         if !on { NSApp.activate(ignoringOtherApps: true) }
+    }
+
+    // MARK: - Benchmark (developer menu)
+
+    /// Runs the developer benchmark (BenchmarkRunner). It starts only here, from the app's own menu, after the
+    /// person picked a task file and confirmed the full task list: no URL scheme, argument or file watcher
+    /// can start it. The stop hotkey cancels the whole run.
+    func runBenchmark() {
+        guard !running else { return }
+        guard let config = apiConfig else { return flash(.failed("还没有配置 API key"), seconds: 4) }
+        guard trusted else { return flash(.failed("还没有辅助功能权限"), seconds: 4) }
+        let policy = Policy.load()
+        guard let plan = BenchmarkRunner.chooseAndConfirm(policy: policy) else { return }
+        running = true
+        benchmarking = true
+        speakingTask = false
+        pendingInterrupt = nil
+        stoppedForVoice = false
+        FileLog.write(.user, "（基准测试：\(plan.suite.tasks.count) 个任务）")
+        let runner = BenchmarkRunner(plan: plan, config: config, policy: policy, model: self)
+        let task = Task { await runner.run() }
+        Stopper.shared.track(task)
+        Task {
+            _ = await task.value
+            Stopper.shared.untrack()
+            self.running = false
+            self.benchmarking = false
+            self.benchProgress = nil
+        }
     }
 
     func stop() {

@@ -63,6 +63,28 @@ struct StopAndStreamClientTests {
         #expect(server.requests.first?.contains("\"stream\":false") == true)
     }
 
+    /// The benchmark's meter sees streamed and plain replies alike, and a retried request only once.
+    @Test func theUsageMeterCountsStreamedAndPlainReplies() async throws {
+        let usage = #"{"prompt_tokens":100,"completion_tokens":7}"#
+        var streamed = Self.streamed
+        streamed.insert(#"data: {"choices":[],"usage":"# + usage + "}\n\n", at: 3)
+        let plain = #"{"choices":[{"message":{"role":"assistant","content":"plain"}}],"usage":"# + usage + "}"
+        let server = try await MockServer([
+            .init(status: 529, contentType: "application/json", headers: ["Retry-After": "0"], chunks: [#"{"error":"worker overloaded"}"#]),
+            .init(chunks: streamed),
+            .init(contentType: "application/json", chunks: [plain]),
+        ])
+        defer { server.stop() }
+        let client = Self.client(server), meter = UsageMeter()
+        client.meter = meter
+        _ = try await client.chat(messages: [], tools: [])
+        #expect(meter.modelCalls == 1 && meter.toolCalls == 1)
+        _ = try await client.chat(messages: [], tools: [])
+        #expect(meter.modelCalls == 2)
+        #expect(meter.promptTokens == 200)
+        #expect(meter.completionTokens == 14)
+    }
+
     @Test func aBusyServiceIsStillRetried() async throws {
         let server = try await MockServer([
             .init(status: 529, contentType: "application/json", headers: ["Retry-After": "0"], chunks: [#"{"error":"worker overloaded"}"#]),
