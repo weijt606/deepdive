@@ -14,6 +14,13 @@ DEEPDIVE_VISION=1
 # List the models available to you with: deepdive --models deepseek
 # DEEPDIVE_BASE_URL=https://api.tokenfactory.nebius.com/v1
 # DEEPDIVE_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017-fast
+
+# Or a model running on this Mac (LM Studio shown; Ollama is http://localhost:11434/v1).
+# Local servers accept any key, but one must be set. Most local models cannot read images.
+# DEEPDIVE_API_KEY=local
+# DEEPDIVE_BASE_URL=http://localhost:1234/v1
+# DEEPDIVE_MODEL=qwen3.5-9b-mlx
+# DEEPDIVE_VISION=0
 # DEEPDIVE_VISION=1
 
 # Voice (on by default). Speech is recognized on this Mac only; check with: deepdive --voice

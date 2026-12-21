@@ -66,6 +66,22 @@ struct APISettingsTests {
         #expect(Provider.matching("https://api.deepseek.com/") == .deepseek)
         #expect(Provider.matching("https://api.tokenfactory.nebius.com/v1") == .nebius)
         #expect(Provider.matching("https://other.example/v1") == .custom)
+        #expect(Provider.matching("http://localhost:1234/v1") == .lmStudio)
+        #expect(Provider.matching("http://localhost:11434/v1/") == .ollama)
+    }
+
+    @Test func localServersNeedNoKeyAndAreAllowed() {
+        for p in [Provider.lmStudio, .ollama] {
+            #expect(p.local)
+            #expect(p.keyPage == nil)
+            #expect(LLMConfig.isAllowedBaseURL(p.baseURL))
+        }
+        #expect(!Provider.deepseek.local && !Provider.nebius.local && !Provider.custom.local)
+    }
+
+    @Test func embeddingModelsAreNotOffered() {
+        #expect(Provider.chatModels(["qwen3.5-9b-mlx", "text-embedding-nomic-embed-text-v1.5", "nomic-embed-text:latest"])
+            == ["qwen3.5-9b-mlx"])
     }
 
     @Test func failuresAreExplainedPlainly() {

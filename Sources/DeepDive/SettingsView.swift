@@ -9,6 +9,8 @@ struct Provider: Identifiable, Hashable {
     let vision: Bool
     /// Where to create an API key.
     let keyPage: URL?
+    /// A model server on this Mac: it needs no API key, and its model list is read when it is chosen.
+    var local = false
 
     static let deepseek = Provider(
         id: "deepseek", name: "DeepSeek 官方", baseURL: "https://api.deepseek.com", defaultModel: "deepseek-flash",
@@ -17,10 +19,24 @@ struct Provider: Identifiable, Hashable {
         id: "nebius", name: "Nebius Token Factory", baseURL: "https://api.tokenfactory.nebius.com/v1",
         defaultModel: "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast", vision: true,
         keyPage: URL(string: "https://tokenfactory.nebius.com"))
+    static let lmStudio = Provider(
+        id: "lmstudio", name: "LM Studio（本机）", baseURL: "http://localhost:1234/v1", defaultModel: "",
+        vision: false, keyPage: nil, local: true)
+    static let ollama = Provider(
+        id: "ollama", name: "Ollama（本机）", baseURL: "http://localhost:11434/v1", defaultModel: "",
+        vision: false, keyPage: nil, local: true)
     static let custom = Provider(
         id: "custom", name: "其他（兼容 OpenAI 接口）", baseURL: "", defaultModel: "", vision: false, keyPage: nil)
 
-    static let all = [deepseek, nebius, custom]
+    static let all = [deepseek, nebius, lmStudio, ollama, custom]
+
+    /// Local servers accept any key; this one is stored so the configuration stays complete.
+    static let localKey = "local"
+
+    /// Chat models from a model list: embedding models cannot drive DeepDive.
+    static func chatModels(_ ids: [String]) -> [String] {
+        ids.filter { !$0.lowercased().contains("embed") }
+    }
 
     static func matching(_ baseURL: String) -> Provider {
         let normalized = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
@@ -115,11 +131,17 @@ struct SettingsView: View {
                     }
                 }
 
+                if provider.local {
+                    LabeledContent("API key") {
+                        Text("本机模型不需要").foregroundStyle(.secondary)
+                    }
+                } else {
                 VStack(alignment: .leading, spacing: 4) {
                     SecureField("API key", text: $key, prompt: Text(keyPrompt))
                     if let page = provider.keyPage {
                         Link("还没有 key？去 \(provider.name) 创建 →", destination: page).font(.caption)
                     }
+                }
                 }
 
                 HStack {
@@ -208,7 +230,7 @@ struct SettingsView: View {
     /// The configuration as entered; nil while something required is missing or invalid.
     private var draft: LLMConfig? {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        let apiKey = k.isEmpty ? (reusableKey ?? "") : k
+        let apiKey = provider.local ? Provider.localKey : (k.isEmpty ? (reusableKey ?? "") : k)
         let m = modelID.trimmingCharacters(in: .whitespaces)
         guard !apiKey.isEmpty, !m.isEmpty, LLMConfig.isAllowedBaseURL(effectiveBaseURL),
               let url = URL(string: effectiveBaseURL)
@@ -289,6 +311,25 @@ struct SettingsView: View {
             baseURL = new.baseURL
             modelID = new.defaultModel
             vision = new.vision
+        }
+        if new.local { loadLocalModels(new) }
+    }
+
+    /// Reads the model list of a server on this Mac, and picks its first chat model when none is set.
+    private func loadLocalModels(_ local: Provider) {
+        guard let url = URL(string: local.baseURL) else { return }
+        let client = LLMClient(config: LLMConfig(apiKey: Provider.localKey, baseURL: url, model: "", vision: false))
+        Task {
+            do {
+                let found = Provider.chatModels(try await client.listModels())
+                guard provider == local else { return }
+                models = found
+                if modelID.isEmpty, let first = found.first { modelID = first }
+                if found.isEmpty { result = .failed("\(local.name) 里还没有加载模型。先在里面下载并加载一个支持工具调用的模型。") }
+            } catch {
+                guard provider == local else { return }
+                result = .failed("连不上 \(local.name)：请先打开它并启动本机服务（地址 \(local.baseURL)）。")
+            }
         }
     }
 
