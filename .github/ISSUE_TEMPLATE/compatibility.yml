@@ -65,7 +65,7 @@ body:
     attributes:
       label: DeepDive version / DeepDive 版本
       description: Shown in the ⋯ menu of the window, or `deepdive --version`. / 窗口右上角 ⋯ 菜单里可以看到。
-      placeholder: "0.1.0"
+      placeholder: "0.1.1"
     validations:
       required: true
   - type: input
