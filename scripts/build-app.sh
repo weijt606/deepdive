@@ -56,9 +56,9 @@ PLIST
 IDENTITY="${DEEPDIVE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk 'NR==1 && $2 ~ /^[0-9A-F]{40}$/ {print $2}')}"
 if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
     codesign --force --options runtime --timestamp=none --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign "$IDENTITY" "$APP"
-    echo "Signed with certificate."
+    echo "Signed with certificate. Its name is part of the signature: share this build only if that is fine with you."
 else
-    codesign --force --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign - "$APP"
+    codesign --force --options runtime --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign - "$APP"
     echo "No signing certificate found: ad-hoc signed. You will need to re-grant Accessibility after every rebuild."
 fi
 codesign --verify --strict "$APP"

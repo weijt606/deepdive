@@ -35,6 +35,9 @@ final class Agent {
     private var screenMessageIndices: [Int] = []
     private var stripReasoning = false
     private var lastScreenshot: Screenshot?
+    /// The user's own tasks in this conversation, and the sites they approved: opening any other site asks first.
+    private var tasksText = ""
+    private var approvedHosts: Set<String> = []
     /// Screenshots need both the setting and the Screen Recording permission; without the permission the
     /// screenshot tools are not offered at all, so the model doesn't waste steps on them.
     private var vision: Bool { client.config.vision && CGPreflightScreenCaptureAccess() }
@@ -51,6 +54,8 @@ final class Agent {
         messages = [["role": "system", "content": .string(Tools.systemPrompt(vision: vision))]]
         screenMessageIndices = []
         lastScreenshot = nil
+        tasksText = ""
+        approvedHosts = []
     }
 
     // MARK: - Loop
@@ -68,6 +73,7 @@ final class Agent {
             log(.dim, "（对话太长，已清空之前的上下文）")
         }
         lastScreenshot = nil
+        tasksText += "\n" + task.lowercased()
         // The permission may have changed since the last task.
         messages[0] = ["role": "system", "content": .string(Tools.systemPrompt(vision: vision))]
         messages.append(["role": "user", "content": .string(Self.taskMessage(task, interrupting: interrupting))])
@@ -240,7 +246,9 @@ final class Agent {
                 let el = try element(args)
                 let double = args["double"]?.bool ?? false
                 let what = "\(double ? "双击" : "点击") \(el.display)"
-                try await approve(what, risky: risky || Policy.looksRisky(el.label))
+                // A double-click in Finder opens the file, and a script or app there could run.
+                let opensFile = Self.frontmostIsFinder() && (double || Self.isOpenMenuItem(role: el.role, label: el.label))
+                try await approve(opensFile ? what + "（在访达里打开文件）" : what, risky: risky || opensFile || Policy.looksRisky(el.label))
                 log(.action, what)
                 let text = try click(el, double: double)
                 // Following a link loads a new page: look again before doing anything else.
@@ -250,7 +258,7 @@ final class Agent {
                 let text = args["text"]?.string ?? ""
                 let el = try args["element_id"].map { _ in try element(args) }
                 let submit = args["submit"]?.bool ?? false
-                var what = "输入 \"\(ScreenReader.truncate(text, 60))\""
+                var what = "输入 \"\(LogPrivacy.typed(ScreenReader.truncate(text, 60)))\""
                 if let el { what += " 到 \(el.display)" }
                 if submit { what += " 并回车" }
                 let target = el?.element ?? currentPID().flatMap(ScreenReader.focusedElement)
@@ -262,8 +270,14 @@ final class Agent {
                     try input.press(combo: "cmd+a")
                     usleep(50_000)
                 }
-                try input.type(text)
-                if submit { input.press(code: KeyMap.returnKey) }
+                let typingPID = currentPID()
+                try input.type(text, stillInFront: { [weak self] in typingPID != nil && self?.currentPID() == typingPID })
+                if submit {
+                    guard typingPID != nil, currentPID() == typingPID else {
+                        throw ToolError("Another app came to the front while typing; did not press Return.")
+                    }
+                    input.press(code: KeyMap.returnKey)
+                }
                 // Submitting usually changes the page or sends something: look again first.
                 return Outcome(text: "Typed \(text.count) characters\(submit ? " and pressed Return" : "").", halt: submit)
 
@@ -271,7 +285,8 @@ final class Agent {
                 let keys = args["keys"]?.string ?? ""
                 let what = "按键 \(keys)"
                 let isEnter = Self.isEnterCombo(keys)
-                var keyRisky = Self.isDestructiveCombo(keys)
+                var keyRisky = Self.isDestructiveCombo(keys) || Self.isLauncherCombo(keys)
+                    || (Self.frontmostIsFinder() && Self.isOpenCombo(keys))
                 if isEnter {
                     // Cmd/Ctrl+Return is the usual "send" shortcut; plain Return is safe only in a search or address field.
                     let modified = keys.lowercased().contains("cmd") || keys.lowercased().contains("command")
@@ -309,6 +324,14 @@ final class Agent {
                     throw ToolError("Only http(s) URLs with a host are allowed: \(s)")
                 }
                 if let reason = policy.urlBlockReason(url) { throw ToolError("Blocked: \(reason).") }
+                // Text on a page could ask the model to open a site, its own included, with data in the address.
+                // Only sites the user named go ahead; a site approved before goes ahead again only for a
+                // plain address without a query or fragment.
+                let host = Policy.normalizedHost(url) ?? ""
+                let known = Self.isKnownSite(host, tasks: tasksText)
+                    || (approvedHosts.contains(host) && url.query == nil && url.fragment == nil)
+                try await approve("打开网址 \(ScreenReader.truncate(s, 200))", risky: risky || !known, recheck: false)
+                approvedHosts.insert(host)
                 log(.action, "打开网址 \(s)")
                 settle.prepare()
                 guard NSWorkspace.shared.open(url) else { throw ToolError("Could not open \(s)") }
@@ -361,7 +384,8 @@ final class Agent {
                 let double = args["double"]?.bool ?? false
                 var what = "\(double ? "双击" : "点击") 截图坐标 (\(Int(x)), \(Int(y)))"
                 if !hitLabel.isEmpty { what += " \"\(ScreenReader.truncate(hitLabel, 40))\"" }
-                try await approve(what, risky: risky || Policy.looksRisky(hitLabel))
+                let opensFile = double && Self.frontmostIsFinder()
+                try await approve(opensFile ? what + "（在访达里打开文件）" : what, risky: risky || opensFile || Policy.looksRisky(hitLabel))
                 log(.action, what)
                 input.click(at: p, double: double)
                 return Outcome(text: "Clicked at (\(Int(x)), \(Int(y))).")
@@ -399,9 +423,11 @@ final class Agent {
 
     /// Asks the user to confirm a risky action. Throws if they decline, if the task was stopped while
     /// the dialog was open, or if the screen is no longer the one the action was planned against.
-    private func approve(_ what: String, risky: Bool) async throws {
+    /// `recheck: false` is for actions that don't send input to the app in front (opening a web address).
+    private func approve(_ what: String, risky: Bool, recheck: Bool = true) async throws {
         guard risky else { return }
         guard await host?.confirm(what) ?? false else { throw Declined(what: what) }
+        guard recheck else { return }
         // The dialog took focus; wait until the target app is back in front, then check everything again.
         for _ in 0..<20 {
             if let pid = currentPID(), pid == reader.lastPID { break }
@@ -482,6 +508,39 @@ final class Agent {
         let deleteKey = parts.contains { ["delete", "backspace", "forwarddelete"].contains($0) }
         let modified = parts.contains { ["cmd", "command", "⌘", "alt", "option", "opt", "⌥"].contains($0) }
         return deleteKey && modified
+    }
+
+    /// Spotlight and other launchers (Alfred, Raycast) can start any app or script: any modifier plus Space.
+    static func isLauncherCombo(_ keys: String) -> Bool {
+        let parts = Set(keys.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map(String.init))
+        let modifiers: Set<String> = ["cmd", "command", "⌘", "alt", "option", "opt", "⌥", "ctrl", "control", "⌃"]
+        return parts.contains("space") && !parts.isDisjoint(with: modifiers)
+    }
+
+    /// A menu item that opens the selection, such as Finder's File → Open.
+    static func isOpenMenuItem(role: String, label: String) -> Bool {
+        let l = label.lowercased()
+        return role.contains("MenuItem") && (l.contains("open") || l.contains("打开"))
+    }
+
+    /// Shortcuts that open the selected file in Finder.
+    static func isOpenCombo(_ keys: String) -> Bool {
+        let parts = Set(keys.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map(String.init))
+        let cmd = !parts.isDisjoint(with: ["cmd", "command", "⌘"])
+        return cmd && !parts.isDisjoint(with: ["o", "down", "downarrow", "arrowdown"])
+    }
+
+    static func frontmostIsFinder() -> Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
+    }
+
+    /// Whether the user named this site in a task.
+    static func isKnownSite(_ host: String, tasks: String) -> Bool {
+        guard !host.isEmpty else { return false }
+        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        // The whole domain name, not part of a longer one ("github.com" does not vouch for "hub.com").
+        let pattern = "(?<![a-z0-9.-])" + NSRegularExpression.escapedPattern(for: bare) + "(?![a-z0-9-]|\\.[a-z0-9])"
+        return tasks.range(of: pattern, options: .regularExpression) != nil
     }
 
     static func isEnterCombo(_ keys: String) -> Bool {

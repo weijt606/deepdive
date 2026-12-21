@@ -170,6 +170,10 @@ enum Config {
     }
 }
 
+struct InsecureAddress: LocalizedError {
+    var errorDescription: String? { "接口地址必须以 https:// 开头（只有本机的 http://localhost 例外），API key 没有发出。" }
+}
+
 struct APIError: LocalizedError {
     let status: Int
     let body: String
@@ -184,12 +188,28 @@ struct APIError: LocalizedError {
         case 402: return "账户余额不足（402）。"
         case 404: return "接口地址或模型名不对（404）。"
         case 429: return "请求太频繁或额度用完了（429），稍后再试。"
+        case 300...399: return "接口把请求转到了另一个地址（\(status)），为了保护 API key 没有跟过去。请填写最终的接口地址。"
         case 500, 502, 503, 504, 529: return "模型服务暂时繁忙或不可用（\(status)），稍后再试，或换一个服务商。"
         default: return "接口返回错误 \(status)。"
         }
     }
 
     var errorDescription: String? { "\(plain)\n接口原文：\(body.prefix(300))" }
+}
+
+/// Follows a redirect only to the same scheme, host and port, so the Authorization header never
+/// goes to another server. Otherwise the redirect response itself is returned and reported.
+final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+    static func allows(from original: URL?, to target: URL?) -> Bool {
+        guard let a = original, let b = target else { return false }
+        return a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased()
+            && a.port == b.port
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(Self.allows(from: task.originalRequest?.url, to: request.url) ? request : nil)
+    }
 }
 
 final class LLMClient {
@@ -200,11 +220,23 @@ final class LLMClient {
         self.config = config
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 120
-        session = URLSession(configuration: c)
+        // Nothing about these requests needs to outlive them: no cookies, no cache on disk.
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.urlCache = nil
+        session = URLSession(configuration: c, delegate: RedirectGuard(), delegateQueue: nil)
+    }
+
+    /// Refuses to send the key anywhere but https (or http to this Mac), whichever source the address came from.
+    private func checkAddress() throws {
+        guard LLMConfig.isAllowedBaseURL(config.baseURL.absoluteString) else {
+            throw InsecureAddress()
+        }
     }
 
     /// Lists model ids from GET /models.
     func listModels() async throws -> [String] {
+        try checkAddress()
         var req = URLRequest(url: config.baseURL.appendingPathComponent("models"))
         req.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: req)
@@ -262,6 +294,7 @@ final class LLMClient {
     }
 
     private func chatOnce(messages: [JSON], tools: [JSON]) async throws -> JSON {
+        try checkAddress()
         var req = URLRequest(url: config.baseURL.appendingPathComponent("chat/completions"))
         req.httpMethod = "POST"
         req.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")

@@ -11,6 +11,13 @@ Real-time voice.
 - New settings: `DEEPDIVE_VOICE`, `DEEPDIVE_VOICE_LANG`, `DEEPDIVE_TALK_KEY`, `DEEPDIVE_SPEAK`; new diagnostic `deepdive --voice`
 - The system prompt tells the model that tasks may contain speech-recognition errors
 - App icon, drawn by `scripts/make-icon.swift`
+- Security hardening after an audit:
+  - The log file leaves out text typed for you (only its length), the model's reasoning, questions and summaries, and raw API replies; everything it keeps is redacted
+  - The API key is sent only over https (or http to this Mac), whichever source configured the address, and redirects to another server are not followed; requests keep no cookies or cache
+  - Opening a site the user did not name in a task now asks first, the site already open included; a site approved once goes ahead again only without a query or fragment
+  - Opening files in Finder (double-click, the Open menu item, ⌘O / ⌘↓) and launcher shortcuts (any modifier plus Space) now ask first
+  - Typing, its line breaks and the final Return stop if another app comes to the front mid-way
+  - Ad-hoc builds use the hardened runtime too
 - A busy or briefly unavailable model service (429, 5xx, 529 such as "worker overloaded") or a dropped connection is retried up to three times (about 10 seconds in all, honouring a short Retry-After); each retry is shown in the conversation, and a final failure is explained in plain language
 - README illustrations in English and Chinese (how it works, the app at a glance), drawn from the UI snapshots by `scripts/make-readme-images.swift`
 - Model & API settings in the app (⌘,), opened automatically on first start: provider presets, a link to create a key, connection test with plain-language errors, model list. The key is stored in the Keychain; the config file and environment variables still work

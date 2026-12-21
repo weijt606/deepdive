@@ -19,6 +19,7 @@ enum FileLog {
     }()
 
     static func write(_ kind: LogKind, _ text: String) {
+        guard let text = LogPrivacy.forFile(kind, text) else { return }
         let line = "\(ISO8601DateFormatter().string(from: Date())) [\(kind)] \(text)\n"
         queue.async {
             if !FileManager.default.fileExists(atPath: url.path) {
@@ -29,6 +30,48 @@ enum FileLog {
             handle.write(Data(line.utf8))
             try? handle.close()
         }
+    }
+}
+
+/// What the log file may keep. The window shows everything; the file keeps your tasks, the actions
+/// (with the labels of what was clicked) and errors, with secrets redacted. Text typed for you, the
+/// model's reasoning, questions and summaries, and raw API replies stay out of it.
+enum LogPrivacy {
+    /// Marks text typed into an app, so the log file can replace it with its length. The marker is invisible.
+    static let marker: Character = "\u{2063}"
+
+    static func typed(_ text: String) -> String {
+        "\(marker)\(text.filter { $0 != marker })\(marker)"
+    }
+
+    static func forFile(_ kind: LogKind, _ text: String) -> String? {
+        switch kind {
+        case .dim: return nil
+        case .info: return "（模型向你提了一个问题，内容不写入日志）"
+        case .success: return "完成（总结不写入日志）"
+        default: break
+        }
+        var s = text
+        if let r = s.range(of: "\n接口原文") { s = String(s[..<r.lowerBound]) }
+        s = hideTyped(s)
+        return Policy.redact(s)
+    }
+
+    static func hideTyped(_ text: String) -> String {
+        var out = "", inside = false, count = 0
+        for ch in text {
+            if ch == marker {
+                if inside { out += "（\(count) 个字符）" }
+                inside.toggle()
+                count = 0
+            } else if inside {
+                count += 1
+            } else {
+                out.append(ch)
+            }
+        }
+        if inside { out += "（\(count) 个字符）" }
+        return out
     }
 }
 
