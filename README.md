@@ -110,7 +110,9 @@ DeepDive is a standalone app, so macOS grants its permissions to DeepDive only, 
 - **Screenshots show one window only:** just the frontmost app's window, never the rest of your screen.
 - **Stop at any time:** press **⌃⌥Esc**, or click **Stop**.
 - **Voice stays on your Mac:** recognition is on-device only, recordings are never saved or sent, and only the transcript goes to the model, just like a typed task.
-- **Local log only:** `~/Library/Logs/DeepDive/deepdive.log` records actions, never screen content. There is no telemetry.
+- **Local log only:** `~/Library/Logs/DeepDive/deepdive.log` keeps your tasks and the actions taken, including the labels of what was clicked, with secrets redacted. Text typed for you is logged only as its length; the model's reasoning, questions and summaries and raw API replies are left out. There is no telemetry.
+- **The API key goes to one address only:** https, or http only to this Mac (`localhost`), whichever way it was configured. A redirect to another server is not followed.
+- **Asks before opening an unknown site:** opening a site you did not name in your task (even the site already open, since its page could be the one asking), opening files in Finder (double-click or Open), and launcher shortcuts such as ⌘Space or ⌥Space need your confirmation. Typing stops if another app comes to the front.
 
 These safeguards reduce risk but cannot remove it. Read [PRIVACY.md](PRIVACY.md) to see what is sent to your model provider. Do not use DeepDive where a mistake would be unacceptable.
 
@@ -141,7 +143,7 @@ The model, address and API key are easiest to set in the app (⌘,). Everything 
 | `DEEPDIVE_VOICE_LANG` | Recognition language, such as `zh-CN` or `en-US`. Default: your system language. The 🌐 menu in the window overrides it and is remembered; its "reset" entry goes back to this setting |
 | `DEEPDIVE_TALK_KEY` | Hold-to-talk key: `right_option` (default), `right_command` or `off` |
 | `DEEPDIVE_SPEAK` | Spoken feedback: `auto` (only for spoken tasks, default), `on` or `off` |
-| `DEEPDIVE_VOICE_CONFIRM` | `1` lets you confirm a risky action in a spoken task by saying "yes" / "确认". Off by default. The dialog is still shown; silence, unclear speech or any other answer cancels |
+| `DEEPDIVE_VOICE_CONFIRM` | `1` lets you confirm a risky action in a spoken task by saying "yes" / "确认". Off by default. The dialog is still shown; silence, unclear speech or any other answer cancels. The microphone hears any sound, so a video saying "yes" would count: leave this off if audio is playing |
 
 **Permissions.** Accessibility is required. Microphone and Speech Recognition are only needed for voice. Screen & System Audio Recording is only needed when screenshots are enabled; without it, DeepDive does not offer the screenshot tools to the model.
 

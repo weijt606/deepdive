@@ -47,14 +47,19 @@ final class InputController {
     /// Types text as Unicode (bypasses the input method, so Chinese works directly).
     /// Newlines are typed as Shift+Return so they don't submit forms or send chat messages.
     /// Stops between chunks if the task is cancelled.
-    func type(_ text: String) throws {
+    /// `stillInFront` is checked before every chunk, so text never lands in an app that came to the front mid-way.
+    func type(_ text: String, stillInFront: () -> Bool = { true }) throws {
         let parts = text.components(separatedBy: "\n")
         for (i, part) in parts.enumerated() {
-            if i > 0 { press(code: KeyMap.returnKey, flags: .maskShift) }
+            if i > 0 {
+                guard stillInFront() else { throw ToolError("Another app came to the front while typing; stopped typing.") }
+                press(code: KeyMap.returnKey, flags: .maskShift)
+            }
             let units = Array(part.utf16)
             var start = 0
             while start < units.count {
                 if Task.isCancelled { throw CancellationError() }
+                guard stillInFront() else { throw ToolError("Another app came to the front while typing; stopped typing.") }
                 var end = min(start + 16, units.count)
                 if end < units.count, UTF16.isLeadSurrogate(units[end - 1]) { end -= 1 }
                 let chunk = Array(units[start..<end])

@@ -24,8 +24,8 @@ Redaction is pattern-based and **cannot catch everything**. Assume that anything
 
 - Speech is recognized by Apple's **on-device** speech recognizer. DeepDive sets `requiresOnDeviceRecognition`, so if your Mac has no on-device model for the language, it refuses to record rather than fall back to Apple's servers.
 - The microphone is only on while you hold the talk key (it turns on after a quarter second, so using the key as a modifier never records), or after you click 🎙 until you click again, and never longer than one minute per recording. A floating panel shows that DeepDive is listening. Pressing another key, clicking or scrolling while holding the talk key cancels the recording.
-- Recordings are never saved or sent anywhere. Only the recognized text is used, exactly like a typed task: it is sent to your model provider and written to the local log.
-- Voice confirmation (`DEEPDIVE_VOICE_CONFIRM=1`, off by default): when a spoken task needs confirmation, DeepDive speaks a fixed prompt and then listens for at most five seconds, shown in the status bar. Only a clear "确认" / "yes" approves; the confirmation dialog is shown either way.
+- Recordings are never saved or sent anywhere. Only the recognized text is used, exactly like a typed task: it is sent to your model provider and written to the local log (with secrets redacted).
+- Voice confirmation (`DEEPDIVE_VOICE_CONFIRM=1`, off by default): when a spoken task needs confirmation, DeepDive speaks a fixed prompt and then listens for at most five seconds, shown in the status bar. Only a clear "确认" / "yes" approves; the confirmation dialog is shown either way. The microphone cannot tell your voice from other sound, so do not turn this on while audio is playing.
 - Spoken feedback uses fixed phrases ("Done", "Please confirm") and never reads screen content aloud.
 
 ## Your model provider
@@ -36,10 +36,10 @@ If you handle personal data, customer data, or confidential work material, check
 
 ## What stays on your Mac
 
-- macOS Keychain: the API key you save in the app's settings (item "DeepDive API key"). It is sent only to the address you configured
+- macOS Keychain: the API key you save in the app's settings (item "DeepDive API key"). It is sent only to the address you configured, which must be https (or http to this Mac); redirects to another server are not followed
 - App preferences: the model address, model name and screenshot switch you saved in the app
 - `~/.config/deepdive/config`, if you use it: your API key and settings (keep it at `chmod 600`)
-- `~/Library/Logs/DeepDive/deepdive.log`: your tasks and the actions taken. It never contains screen snapshots. Delete it at any time.
+- `~/Library/Logs/DeepDive/deepdive.log` (readable only by you): your tasks and the actions taken, including the labels of what was clicked, with secrets redacted. Text typed for you is recorded only as its length. The model's reasoning, questions and summaries, raw API replies and screen snapshots are never written to it. Delete it at any time.
 
 ## Using DeepDive responsibly
 
