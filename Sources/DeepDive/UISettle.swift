@@ -23,6 +23,8 @@ final class UISettle {
         static let afterOpeningURL = Timing(minimum: 0.5, quiet: 0.35, maximum: 5.0)
         /// After an app came to the front.
         static let afterOpeningApp = Timing(minimum: 0.2, quiet: 0.3, maximum: 3.0)
+        /// After switching on accessibility for a Chromium or Electron app, while its tree fills in.
+        static let afterEnablingAccessibility = Timing(minimum: 0.3, quiet: 0.25, maximum: 1.5)
     }
 
     struct Result {

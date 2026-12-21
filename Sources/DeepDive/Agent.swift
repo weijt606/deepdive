@@ -77,7 +77,9 @@ final class Agent {
         // The permission may have changed since the last task.
         messages[0] = ["role": "system", "content": .string(Tools.systemPrompt(vision: vision))]
         messages.append(["role": "user", "content": .string(Self.taskMessage(task, interrupting: interrupting))])
-        attachScreen(image: nil)
+        // AXEnhancedUserInterface is switched on only while a task runs (see ScreenReader).
+        defer { reader.restoreAccessibilityFlags() }
+        await attachScreen(image: nil)
 
         for _ in 1...maxSteps {
             if Task.isCancelled { return stopped() }
@@ -149,7 +151,7 @@ final class Agent {
                 await waitForUI(.afterActions)
             }
             if Task.isCancelled { return stopped() }
-            attachScreen(image: image)
+            await attachScreen(image: image)
         }
         log(.warn, "已达到最多 \(maxSteps) 步，先停在这里。")
         return .outOfSteps
@@ -196,11 +198,18 @@ final class Agent {
     }
 
     /// Adds the current screen state; older snapshots are replaced by a placeholder to keep the context small.
-    private func attachScreen(image: String?) {
+    private func attachScreen(image: String?) async {
         for i in screenMessageIndices {
             messages[i] = ["role": "user", "content": "(Earlier screen state omitted.)"]
         }
-        let snap = reader.snapshot()
+        var snap = reader.snapshot()
+        if snap.retryAfterEnabling, !Task.isCancelled {
+            // A Chromium or Electron app builds its accessibility tree only once asked: give it a moment.
+            log(.timing, "网页类应用刚开启辅助功能，稍等后重新读取")
+            settle.prepare()
+            await waitForUI(.afterEnablingAccessibility)
+            snap = reader.snapshot()
+        }
         if let reason = snap.blockedReason { log(.warn, "🔒 \(reason)，内容不会发给模型。") }
         let snapshot = "Current screen:\n" + snap.text
         screenMessageIndices = [messages.count]
@@ -238,7 +247,7 @@ final class Agent {
     private func execute(name: String, args: JSON) async -> Outcome {
         let risky = args["risky"]?.bool ?? false
         do {
-            if ["click", "type_text", "press_keys", "scroll", "click_point", "screenshot"].contains(name) {
+            if ["click", "type_text", "press_keys", "scroll", "click_point", "screenshot", "focus_window"].contains(name) {
                 try guardFrontmost()
             }
             switch name {
@@ -251,8 +260,8 @@ final class Agent {
                 try await approve(opensFile ? what + "（在访达里打开文件）" : what, risky: risky || opensFile || Policy.looksRisky(el.label))
                 log(.action, what)
                 let text = try click(el, double: double)
-                // Following a link loads a new page: look again before doing anything else.
-                return Outcome(text: text, halt: el.role == "AXLink")
+                // Following a link loads a new page, and opening a menu shows new items: look again first.
+                return Outcome(text: text, halt: el.role == "AXLink" || el.role == "AXMenuBarItem")
 
             case "type_text":
                 let text = args["text"]?.string ?? ""
@@ -298,6 +307,15 @@ final class Agent {
                 log(.action, what)
                 try input.press(combo: keys)
                 return Outcome(text: "Pressed \(keys).", halt: isEnter)
+
+            case "focus_window":
+                let el = try element(args, window: true)
+                log(.action, "切换到窗口 \(el.display)")
+                guard ScreenReader.raise(window: el.element) else {
+                    throw ToolError("Could not bring that window to the front.")
+                }
+                // Another window is now in front: look at it before doing anything else.
+                return Outcome(text: "Brought \(el.display) to the front. Wait for the new screen snapshot before acting.", halt: true)
 
             case "open_app":
                 let app = (args["name"]?.string ?? "").trimmingCharacters(in: .whitespaces)
@@ -480,13 +498,20 @@ final class Agent {
         return ScreenReader.summary(of: hit).text
     }
 
-    private func element(_ args: JSON) throws -> UIElementInfo {
+    /// The element an action targets. Window ids (from the "Other windows" line) are only for focus_window.
+    private func element(_ args: JSON, window: Bool = false) throws -> UIElementInfo {
         guard let id = args["element_id"]?.int else { throw ToolError("element_id is required") }
         guard let el = reader.elements[id] else {
             throw ToolError("Element [\(id)] is not in the latest snapshot. Use ids from the most recent screen.")
         }
         guard el.pid == currentPID() else {
             throw ToolError("Element [\(id)] belongs to an app that is no longer in front. Wait for the new snapshot.")
+        }
+        if window && el.role != "AXWindow" {
+            throw ToolError("Element [\(id)] is not a window. focus_window takes an id from the \"Other windows\" line.")
+        }
+        if !window && el.role == "AXWindow" {
+            throw ToolError("Element [\(id)] is another window. Call focus_window with it first, then act in the new snapshot.")
         }
         return el
     }
@@ -555,6 +580,15 @@ final class Agent {
     }
 
     private func click(_ el: UIElementInfo, double: Bool) throws -> String {
+        if el.role == "AXMenuBarItem", !double {
+            // The app may answer only after its menu closes, so the press can time out although the menu
+            // opened; a mouse click on top of that would close it again. Check whether it is open instead.
+            AXUIElementSetMessagingTimeout(el.element, 0.5)
+            let result = AXUIElementPerformAction(el.element, kAXPressAction as CFString)
+            if result == .success || ScreenReader.copyBool(el.element, kAXSelectedAttribute) == true {
+                return "Opened menu \(el.display)."
+            }
+        }
         let noPress: Set<String> = ["AXStaticText", "AXImage", "AXHeading", "AXTextField", "AXTextArea"]
         if !double, !noPress.contains(el.role) {
             var names: CFArray?

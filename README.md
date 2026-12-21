@@ -96,7 +96,7 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 
 ![You give a task; DeepDive reads the numbered elements of the frontmost window; the model replies with actions such as click [76] and type into [62]](./assets/how-it-works.en.png)
 
-1. DeepDive reads the frontmost window through the macOS Accessibility API and turns it into a numbered list, such as `[12] Button "Search"`.
+1. DeepDive reads the frontmost window through the macOS Accessibility API and turns it into a numbered list, such as `[12] Button "Search"`. The list also has one line with the app's menu bar menus (File, Edit, …) and one with its other windows, which the model can bring to the front; small panels and dialogs of the app are read along with the window. Chromium browsers and Electron apps are asked to expose their full accessibility tree. Very large windows and pages are read up to a time and element limit, so one step never stalls.
 2. It sends that list and your task to the model, which replies with tool calls such as "click 12", "type text" or "press cmd+l".
 3. It performs the actions, reads the screen again, and repeats until the task is done.
 
@@ -228,7 +228,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map and ground rules. Report
 
 ## Known limitations
 
-- Reads only the frontmost window and open menus, not the menu bar
+- Reads the frontmost app only: its focused window, small panels and dialogs, open menus and the names of its menu bar menus. Its other windows are listed by title and are read once brought to the front
+- Very large windows and web pages are read only up to a limit (about 2.5 seconds or 350 elements); the model is told and can scroll
+- In Chrome, Edge, Brave, Arc, Vivaldi, Opera and Electron apps, DeepDive turns on `AXEnhancedUserInterface` while a task runs, so these apps expose their full interface. Window animations and window-manager tools can misbehave in them until the task ends
 - Shortcuts are matched to the keys of the active keyboard layout without Shift or Option; a character that needs Shift there (such as `?`) has to be given as its base key plus `shift`
 - Stopping takes effect between actions, not in the middle of one
 - The app's interface is in Chinese only (see [#1](https://github.com/weijt606/deepdive/issues/1))
