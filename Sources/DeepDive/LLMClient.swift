@@ -173,7 +173,23 @@ enum Config {
 struct APIError: LocalizedError {
     let status: Int
     let body: String
-    var errorDescription: String? { "模型接口返回错误 \(status)：\(body.prefix(600))" }
+
+    /// Busy or briefly unavailable: worth trying again after a pause.
+    var isTransient: Bool { [429, 500, 502, 503, 504, 529].contains(status) }
+
+    /// A plain-language reason, without the response body.
+    var plain: String {
+        switch status {
+        case 401, 403: return "API key 不对，或者没有权限（\(status)）。请检查 key 是否复制完整。"
+        case 402: return "账户余额不足（402）。"
+        case 404: return "接口地址或模型名不对（404）。"
+        case 429: return "请求太频繁或额度用完了（429），稍后再试。"
+        case 500, 502, 503, 504, 529: return "模型服务暂时繁忙或不可用（\(status)），稍后再试，或换一个服务商。"
+        default: return "接口返回错误 \(status)。"
+        }
+    }
+
+    var errorDescription: String? { "\(plain)\n接口原文：\(body.prefix(300))" }
 }
 
 final class LLMClient {
@@ -200,8 +216,52 @@ final class LLMClient {
         return (json["data"]?.array ?? []).compactMap { $0["id"]?.string }.sorted()
     }
 
-    /// Sends one chat completion request and returns the assistant message object.
-    func chat(messages: [JSON], tools: [JSON]) async throws -> JSON {
+    /// Pauses before each retry of a busy or briefly unavailable service.
+    static let retryDelays: [TimeInterval] = [1, 3, 6]
+
+    /// How long to wait before retry number `attempt` (from 0): the server's Retry-After when it gives
+    /// a short one, otherwise the fixed delay.
+    static func retryDelay(attempt: Int, retryAfter: String?) -> TimeInterval {
+        let fixed = retryDelays[min(attempt, retryDelays.count - 1)]
+        guard let value = retryAfter.flatMap({ TimeInterval($0.trimmingCharacters(in: .whitespaces)) }), value >= 0 else { return fixed }
+        return min(value, 10)
+    }
+
+    /// Sends one chat completion request and returns the assistant message object. A busy or briefly
+    /// unavailable service (429, 5xx, 529) or a dropped connection is retried a few times;
+    /// `onRetry` hears about each retry before its pause.
+    func chat(messages: [JSON], tools: [JSON], onRetry: ((_ reason: String, _ attempt: Int, _ delay: TimeInterval) -> Void)? = nil) async throws -> JSON {
+        var attempt = 0
+        while true {
+            do {
+                return try await chatOnce(messages: messages, tools: tools)
+            } catch {
+                let retryable: (reason: String, retryAfter: String?)?
+                if let e = error as? RetryableAPIError {
+                    retryable = ("\(e.error.status)", e.retryAfter)
+                } else if let e = error as? URLError, e.code == .networkConnectionLost {
+                    retryable = ("连接中断", nil)
+                } else {
+                    retryable = nil
+                }
+                guard let retryable, attempt < Self.retryDelays.count else {
+                    throw (error as? RetryableAPIError)?.error ?? error
+                }
+                let delay = Self.retryDelay(attempt: attempt, retryAfter: retryable.retryAfter)
+                attempt += 1
+                onRetry?(retryable.reason, attempt, delay)
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+        }
+    }
+
+    /// An APIError worth retrying, with the server's Retry-After header.
+    private struct RetryableAPIError: Error {
+        let error: APIError
+        let retryAfter: String?
+    }
+
+    private func chatOnce(messages: [JSON], tools: [JSON]) async throws -> JSON {
         var req = URLRequest(url: config.baseURL.appendingPathComponent("chat/completions"))
         req.httpMethod = "POST"
         req.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
@@ -221,7 +281,11 @@ final class LLMClient {
         let (data, response) = try await session.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw APIError(status: status, body: String(decoding: data, as: UTF8.self))
+            let error = APIError(status: status, body: String(decoding: data, as: UTF8.self))
+            if error.isTransient {
+                throw RetryableAPIError(error: error, retryAfter: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"))
+            }
+            throw error
         }
         let json = try JSONDecoder().decode(JSON.self, from: data)
         guard let message = json["choices"]?.array?.first?["message"] else {

@@ -11,6 +11,7 @@ Real-time voice.
 - New settings: `DEEPDIVE_VOICE`, `DEEPDIVE_VOICE_LANG`, `DEEPDIVE_TALK_KEY`, `DEEPDIVE_SPEAK`; new diagnostic `deepdive --voice`
 - The system prompt tells the model that tasks may contain speech-recognition errors
 - App icon, drawn by `scripts/make-icon.swift`
+- A busy or briefly unavailable model service (429, 5xx, 529 such as "worker overloaded") or a dropped connection is retried up to three times (about 10 seconds in all, honouring a short Retry-After); each retry is shown in the conversation, and a final failure is explained in plain language
 - README illustrations in English and Chinese (how it works, the app at a glance), drawn from the UI snapshots by `scripts/make-readme-images.swift`
 - Model & API settings in the app (⌘,), opened automatically on first start: provider presets, a link to create a key, connection test with plain-language errors, model list. The key is stored in the Keychain; the config file and environment variables still work
 - After each round of actions, DeepDive waits until the app's interface stops changing (watched with `AXObserver`) instead of sleeping a fixed time; opening pages and apps waits the same way, with a cap. The wait time is written to the log (#10)
