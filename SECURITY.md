@@ -26,3 +26,9 @@ Only the latest release receives security fixes while the project is in 0.x.
 See the "Safety design" section of the README. They reduce risk but cannot remove it:
 a model operating your computer can still make mistakes. Do not use DeepDive on machines
 where a mistake would be unacceptable (production consoles, financial accounts, other people's devices).
+
+## Known limits of the safeguards
+
+- **Local model servers are not authenticated.** With the LM Studio or Ollama preset, DeepDive talks to whatever listens on `localhost:1234` or `localhost:11434`. If that server is not running, another program of your user account could listen there, receive the screen contents and answer with actions. The blocklist and confirmations still apply. Start your model server before DeepDive and quit DeepDive when you stop it.
+- **Settings in your account are trusted.** "Always allow" decisions, the config file and the app's preferences can be changed by any program running as your user. They are conveniences, not a barrier against malware already on your Mac.
+- **Window titles and menu labels are sent as screen content.** Other windows of the app in front are listed by title (windows showing a blocked site, or not checked in time, are listed without title). History and bookmark menus are not read.

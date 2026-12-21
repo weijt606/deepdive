@@ -4,6 +4,12 @@
 
 - Release builds: pushing a version tag builds DeepDive.app for Apple silicon and Intel (ad-hoc signed, not notarized) and attaches a zip with its SHA-256 to a draft GitHub release; `DEEPDIVE_UNIVERSAL=1 ./scripts/build-app.sh` builds the same locally (#20)
 - CI actions are pinned to a commit
+- Security fixes after a second audit:
+  - Clicking a menu item is judged like its keyboard shortcut: File → Move to Trash (⌘⌫), Open (⌘O in Finder) and launcher items ask first, as do items in the Open With, Services and Quick Actions submenus; "trash" / "废纸篓" labels count as risky
+  - Other windows whose pages could not be checked in time are listed without title or id (they were listed before)
+  - History and bookmark menus are not read, so page titles of blocked sites in them are not sent
+  - The release build job has read-only access and no stored credentials; a separate job creates the draft release. Tags are checked out as tags
+  - SECURITY.md lists known limits: unauthenticated local model servers, settings any program of the user can change
 - The snapshot now has a compact menu bar line (top-level menus with ids; a menu opened from it is listed in full) and a line with the app's other windows; the new `focus_window` tool brings one to the front so the next snapshot reads it. Windows of a browser showing a blocked site are listed without title or id. Floating panels and dialogs of the same app are read next to the focused window (#13)
 - Better Chromium and Electron coverage: `AXEnhancedUserInterface` is turned on for known Chromium browsers and Electron apps while a task runs (and off again afterwards), and the window is read again once if the first reading comes back nearly empty. Inside web pages only what is in the page's viewport is listed, scroll bars are skipped, and a snapshot that runs out of time or nodes says so (#15)
 

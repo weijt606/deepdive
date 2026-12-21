@@ -32,6 +32,7 @@ Redaction is pattern-based and **cannot catch everything**. Assume that anything
 
 What happens to that data is governed by your provider's terms and privacy policy, not by DeepDive.
 For example, DeepSeek's official API is operated from mainland China, and other providers process data in other jurisdictions.
+With a local model (LM Studio, Ollama on `localhost`) nothing leaves your Mac, but make sure the model server is running: see "Known limits" in [SECURITY.md](SECURITY.md).
 If you handle personal data, customer data, or confidential work material, check that sending it to your provider is allowed by your organization and by applicable law (such as GDPR or China's PIPL).
 
 ## What stays on your Mac

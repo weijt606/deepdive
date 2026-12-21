@@ -261,6 +261,7 @@ struct Policy {
 
     private static let riskyWords = [
         "send", "发送", "delete", "删除", "remove", "移除", "erase", "抹掉", "清空", "empty trash",
+        "trash", "废纸篓", "move to bin",
         "pay", "支付", "付款", "purchase", "购买", "buy", "checkout", "结算", "下单", "order",
         "submit", "提交", "post", "发布", "发表", "publish", "transfer", "转账", "sign out", "退出登录",
         "uninstall", "卸载", "reset", "重置", "format",

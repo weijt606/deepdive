@@ -263,7 +263,8 @@ final class ScreenReader {
         for i in SnapshotFormat.menuIndices(titles: titles) {
             let item = items[i]
             let isOpen = Self.copyBool(item, kAXSelectedAttribute) ?? false
-            if isOpen {
+            // History and bookmark menus list page titles, blocked sites included: their items are not read.
+            if isOpen, !SnapshotFormat.isPrivateMenu(titles[i]) {
                 open += Self.copyElements(item, kAXChildrenAttribute).filter { Self.copyString($0, kAXRoleAttribute) == "AXMenu" }
             }
             guard let frame = Self.frame(of: item) else { continue }
@@ -294,9 +295,15 @@ final class ScreenReader {
             let kind = SnapshotFormat.windowKind(subrole: Self.copyString(w, kAXSubroleAttribute), minimized: minimized)
             if checkPages, !minimized {
                 let remaining = pageDeadline.timeIntervalSinceNow
-                let urls = remaining > 0 ? Self.webAreaURLs(under: w, seconds: min(remaining, 0.2), maxNodes: 1500) : []
-                if urls.contains(where: { policy.urlBlockReason($0) != nil }) {
+                let scan = remaining > 0
+                    ? Self.webAreaScan(under: w, seconds: min(remaining, 0.2), maxNodes: 1500) : (urls: [], complete: false)
+                if scan.urls.contains(where: { policy.urlBlockReason($0) != nil }) {
                     out.append(.init(id: nil, title: "", hidden: true))
+                    continue
+                }
+                // Fail closed: a window whose pages could not all be checked shows neither title nor id.
+                if !scan.complete {
+                    out.append(.init(id: nil, title: "", unchecked: true))
                     continue
                 }
             }
@@ -483,6 +490,11 @@ final class ScreenReader {
 
     /// URLs of the top-level web areas below an element (a window). Same rules as `topWebAreaURLs`.
     static func webAreaURLs(under root: AXUIElement, seconds: TimeInterval, maxNodes: Int) -> [URL] {
+        webAreaScan(under: root, seconds: seconds, maxNodes: maxNodes).urls
+    }
+
+    /// Like `webAreaURLs`, and says whether the whole tree was walked within the budget.
+    static func webAreaScan(under root: AXUIElement, seconds: TimeInterval, maxNodes: Int) -> (urls: [URL], complete: Bool) {
         var urls: [URL] = []
         var queue = [root]
         var index = 0
@@ -499,7 +511,7 @@ final class ScreenReader {
             }
             queue.append(contentsOf: copyElements(el, kAXChildrenAttribute))
         }
-        return urls
+        return (urls, index >= queue.count)
     }
 
     /// The element that has keyboard focus in the app.
