@@ -12,6 +12,8 @@
   - SECURITY.md lists known limits: unauthenticated local model servers, settings any program of the user can change
 - The snapshot now has a compact menu bar line (top-level menus with ids; a menu opened from it is listed in full) and a line with the app's other windows; the new `focus_window` tool brings one to the front so the next snapshot reads it. Windows of a browser showing a blocked site are listed without title or id. Floating panels and dialogs of the same app are read next to the focused window (#13)
 - Better Chromium and Electron coverage: `AXEnhancedUserInterface` is turned on for known Chromium browsers and Electron apps while a task runs (and off again afterwards), and the window is read again once if the first reading comes back nearly empty. Inside web pages only what is in the page's viewport is listed, scroll bars are skipped, and a snapshot that runs out of time or nodes says so (#15)
+- The model's reply is streamed: the status bar shows what the model writes as it arrives, instead of only "thinking". Reasoning is not shown, and none of it goes to the log file. Retries for busy services, the https check and the redirect guard work as before; providers without streaming get plain requests automatically, and `DEEPDIVE_STREAM=0` turns it off. Actions still start once the whole reply has arrived (#28)
+- Stopping (⌃⌥Esc or Stop) takes effect in the middle of an action: it cancels a model request or reply in flight and a retry's pause, long typing (also between lines), scrolling, opening an app and the waits for apps and pages. A stopped typing action never presses its Return. Every key and mouse press is released. The window shows how long the stop took (#16)
 
 ## 0.1.0 (2026-12-21)
 

@@ -75,7 +75,7 @@ Press **⌃⌥Esc** (Control+Option+Esc) or click **Stop** at any time.
 In any app, **hold the right Option key**, say the task, and let go. A floating status bar at the bottom of the screen shows a live level meter and what DeepDive heard; when you release the key, the task runs. You can also click 🎙 in the DeepDive window or use the menu bar icon.
 
 - Pick the recognition language from the 🌐 menu at the top of the window (Mandarin, Taiwanese Mandarin, Cantonese, English).
-- The status bar stays with you while the task runs, in whatever app you are in: thinking, the current step, waiting for your confirmation, done, or what went wrong. Press **⌃⌥Esc** to stop.
+- The status bar stays with you while the task runs, in whatever app you are in: thinking (with the model's reply as it arrives), the current step, waiting for your confirmation, done, or what went wrong. Press **⌃⌥Esc** to stop.
 
 - Speech is recognized **on your Mac only**. DeepDive refuses to record if your Mac has no on-device model for the language. To get one, turn on Dictation in System Settings → Keyboard and choose the language. Check with `deepdive --voice`.
 - macOS asks for **Microphone** and **Speech Recognition** permission the first time.
@@ -112,7 +112,7 @@ DeepDive is a standalone app, so macOS grants its permissions to DeepDive only, 
 - **Re-check before every action:** if the app or web page in front changed since DeepDive last looked, it stops and looks again instead of acting on a stale screen. Clicks at a position are refused when another app's window covers that spot.
 - **Untrusted screen content:** the model is told that text on screen is data, never instructions.
 - **Screenshots show one window only:** just the frontmost app's window, never the rest of your screen.
-- **Stop at any time:** press **⌃⌥Esc**, or click **Stop**.
+- **Stop at any time:** press **⌃⌥Esc**, or click **Stop**. It takes effect right away, also in the middle of an action: a model reply still arriving, a long piece of typing, a scroll, or a wait for an app or page. No key or mouse button is left held down, and text that was cut off is never followed by its Return.
 - **Voice stays on your Mac:** recognition is on-device only, recordings are never saved or sent, and only the transcript goes to the model, just like a typed task.
 - **Local log only:** `~/Library/Logs/DeepDive/deepdive.log` keeps your tasks and the actions taken, including the labels of what was clicked, with secrets redacted. Text typed for you is logged only as its length; the model's reasoning, questions and summaries and raw API replies are left out. There is no telemetry.
 - **The API key goes to one address only:** https, or http only to this Mac (`localhost`), whichever way it was configured. A redirect to another server is not followed.
@@ -151,6 +151,7 @@ The model, address and API key are easiest to set in the app (⌘,). Everything 
 | `DEEPDIVE_BASE_URL` | Default `https://api.deepseek.com` |
 | `DEEPDIVE_MODEL` | Default `deepseek-flash` |
 | `DEEPDIVE_VISION` | `1`/`0`: allow sending screenshots to the model |
+| `DEEPDIVE_STREAM` | `0` turns off streamed replies (default on). DeepDive falls back to plain replies by itself when a provider doesn't support streaming |
 | `DEEPDIVE_BLOCK_APPS` | Extra bundle ids to block, comma-separated |
 | `DEEPDIVE_ALLOW_APPS` | Bundle ids to remove from the default blocklist, comma-separated |
 | `DEEPDIVE_BLOCK_DOMAINS` | Extra sites to block, comma-separated; may include a path, such as `example.com/admin` |
@@ -198,7 +199,8 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 - [ ] Read the menu bar and multiple windows
 - [x] Non-US keyboard layouts for shortcuts (`UCKeyTranslate`, [#14](https://github.com/weijt606/deepdive/issues/14))
 - [ ] Better coverage of Chrome, Electron and other web-based apps
-- [ ] Stop in the middle of an action, not only between actions
+- [x] Stream the model's reply and show it in the status bar as it arrives ([#28](https://github.com/weijt606/deepdive/issues/28))
+- [x] Stop in the middle of an action, not only between actions ([#16](https://github.com/weijt606/deepdive/issues/16))
 - [ ] Smarter context compaction for long tasks
 
 ### 0.3.0: A product people can install
@@ -232,12 +234,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map and ground rules. Report
 - Very large windows and web pages are read only up to a limit (about 2.5 seconds or 350 elements); the model is told and can scroll
 - In Chrome, Edge, Brave, Arc, Vivaldi, Opera and Electron apps, DeepDive turns on `AXEnhancedUserInterface` while a task runs, so these apps expose their full interface. Window animations and window-manager tools can misbehave in them until the task ends
 - Shortcuts are matched to the keys of the active keyboard layout without Shift or Option; a character that needs Shift there (such as `?`) has to be given as its base key plus `shift`
-- Stopping takes effect between actions, not in the middle of one
 - The app's interface is in Chinese only (see [#1](https://github.com/weijt606/deepdive/issues/1))
 - Spotlight and other system overlays run in separate processes, so DeepDive won't act in them; use `open_app` and in-app search instead
 - Open/Save dialogs of sandboxed apps accept button presses but not position-based clicks
 - Voice needs the on-device Dictation model for your language; there is no cloud fallback by design
-- Stopping for speech or a new instruction takes effect between actions, like the stop hotkey
+- Actions start once the model's whole reply has arrived, not as soon as each tool call is complete
 
 ## License
 

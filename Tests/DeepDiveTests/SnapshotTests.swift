@@ -95,5 +95,7 @@ struct SnapshotTests {
             model.preview(hud: state, level: level)
             try render(HUDView(model: model).background(Color(white: 0.85)), size: HUDController.size, name: "hud-" + name)
         }
+        model.preview(hud: .thinking, thought: "备忘录已经打开，接下来点击新建笔记按钮，然后输入内容")
+        try render(HUDView(model: model).background(Color(white: 0.85)), size: HUDController.size, name: "hud-thinking-live")
     }
 }

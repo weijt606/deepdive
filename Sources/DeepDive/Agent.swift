@@ -10,6 +10,8 @@ enum LogKind {
 /// Where the agent reports progress and asks the user for decisions.
 protocol AgentHost: AnyObject {
     func log(_ kind: LogKind, _ text: String)
+    /// The model's reply so far, while it is still arriving; shown in the status bar, never written to the log file.
+    func showThought(_ text: String)
     func confirm(_ what: String) async -> Bool
     func ask(_ question: String) async -> String?
 }
@@ -169,6 +171,9 @@ final class Agent {
     }
 
     private func stopped() -> RunOutcome {
+        // How long the stop took, from the hotkey or Stop button to here, where nothing is sent any more.
+        // Shown in the window only (.dim lines are not written to the log file).
+        if let ms = Stopper.shared.takeStopLatency() { log(.dim, "（停止用时 \(ms) ms）") }
         log(.warn, "已停止。")
         return .stopped
     }
@@ -178,13 +183,34 @@ final class Agent {
         let onRetry: (String, Int, TimeInterval) -> Void = { [weak self] reason, attempt, delay in
             self?.log(.warn, String(format: "模型服务繁忙（%@），%.0f 秒后重试（第 %d/%d 次）", reason, delay, attempt, LLMClient.retryDelays.count))
         }
+        // The reply so far, shown in the status bar at most ten times a second.
+        let throttle = Throttle(interval: 0.1)
+        let onText: (String) -> Void = { [weak self] text in
+            let visible = LiveThought.visible(text)
+            guard !visible.isEmpty, throttle.ready() else { return }
+            self?.host?.showThought(visible)
+        }
         do {
-            return try await client.chat(messages: messages, tools: tools, onRetry: onRetry)
+            return try await client.chat(messages: messages, tools: tools, onRetry: onRetry, onText: onText)
         } catch let e as APIError where e.status == 400 && e.body.contains("reasoning_content") && !stripReasoning {
             // Some endpoints reject reasoning_content in the input; drop it and retry once.
             stripReasoning = true
             messages = messages.map(cleaned)
-            return try await client.chat(messages: messages, tools: tools, onRetry: onRetry)
+            return try await client.chat(messages: messages, tools: tools, onRetry: onRetry, onText: onText)
+        }
+    }
+
+    /// Lets an update through at most once per `interval`. Used from one task at a time.
+    final class Throttle {
+        let interval: TimeInterval
+        private var last: TimeInterval = -.infinity
+
+        init(interval: TimeInterval) { self.interval = interval }
+
+        func ready(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+            guard now - last >= interval else { return false }
+            last = now
+            return true
         }
     }
 
@@ -278,14 +304,17 @@ final class Agent {
                 let submitRisky = submit && !(target.map(Self.isSearchField) ?? false)
                 try await approve(what, risky: risky || submitRisky)
                 log(.action, what)
-                if let el { try focus(el) }
+                if let el { try await focus(el) }
                 if args["replace"]?.bool ?? false {
+                    try Task.checkCancellation()
                     try input.press(combo: "cmd+a")
-                    usleep(50_000)
+                    try await Task.sleep(nanoseconds: 50_000_000)
                 }
                 let typingPID = currentPID()
                 try input.type(text, stillInFront: { [weak self] in typingPID != nil && self?.currentPID() == typingPID })
                 if submit {
+                    // Stopped after the last character: don't send the message.
+                    try Task.checkCancellation()
                     guard typingPID != nil, currentPID() == typingPID else {
                         throw ToolError("Another app came to the front while typing; did not press Return.")
                     }
@@ -671,14 +700,14 @@ final class Agent {
         return "Clicked \(el.display)."
     }
 
-    private func focus(_ el: UIElementInfo) throws {
+    private func focus(_ el: UIElementInfo) async throws {
         let result = AXUIElementSetAttributeValue(el.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         if result != .success {
             let p = center(el)
             try checkPointBelongsToFrontmost(p)
             input.click(at: p)
         }
-        usleep(150_000)
+        try await Task.sleep(nanoseconds: 150_000_000)
     }
 
     private func openApp(_ appURL: URL, name: String) async throws -> String {
@@ -689,8 +718,17 @@ final class Agent {
         let err = Pipe()
         p.standardError = err
         p.standardOutput = FileHandle.nullDevice
+        // `open` usually returns at once; wait for it without blocking, and give up if the task is stopped.
+        let exited = LockedFlag()
+        p.terminationHandler = { _ in exited.set() }
         try p.run()
-        p.waitUntilExit()
+        while !exited.isSet {
+            if Task.isCancelled {
+                p.terminate()
+                throw CancellationError()
+            }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
         guard p.terminationStatus == 0 else {
             let msg = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             throw ToolError("Could not open app '\(name)'. \(msg.trimmingCharacters(in: .whitespacesAndNewlines))")
@@ -714,4 +752,12 @@ final class Agent {
         }
         return "Opened \(name)."
     }
+}
+
+/// A flag that one thread sets and another reads.
+final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+    func set() { lock.lock(); value = true; lock.unlock() }
 }

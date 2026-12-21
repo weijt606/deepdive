@@ -19,6 +19,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `Input.swift` | Synthesized mouse and keyboard events |
 | `Policy.swift` | Blocklist, credential redaction, risky-action detection |
 | `LLMClient.swift` | OpenAI-compatible chat client; configuration from the environment, app settings (Keychain) and config file |
+| `ChatStream.swift` | Parses streamed replies (server-sent events) into the same message the non-streaming API returns |
 | `AppModel.swift` | App state: running tasks, interrupts, voice, confirmations, the log |
 | `AppUI.swift` | SwiftUI window and menu bar |
 | `HUD.swift` | The floating status bar |
