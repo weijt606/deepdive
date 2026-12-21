@@ -7,6 +7,8 @@ struct LLMConfig: Equatable {
     var model: String
     /// Whether the model accepts image input (enables the screenshot tool).
     var vision: Bool
+    /// Whether replies are streamed (`DEEPDIVE_STREAM=0` turns it off).
+    var stream: Bool = true
 
     /// Where the settings came from, shown in the settings panel.
     enum Source: Equatable { case app, file, environment }
@@ -23,10 +25,13 @@ struct LLMConfig: Equatable {
         let file = normalized(file), env = normalized(env)
         if env["DEEPDIVE_API_KEY"] == nil, let saved {
             guard let savedKey, !savedKey.isEmpty else { return nil }
-            return parse([
+            var values = [
                 "DEEPDIVE_API_KEY": savedKey, "DEEPDIVE_BASE_URL": saved.baseURL,
                 "DEEPDIVE_MODEL": saved.model, "DEEPDIVE_VISION": saved.vision ? "1" : "0",
-            ])
+            ]
+            // Streaming is a behaviour switch, not part of the key and address: it applies to every source.
+            values["DEEPDIVE_STREAM"] = env["DEEPDIVE_STREAM"] ?? file["DEEPDIVE_STREAM"]
+            return parse(values)
         }
         return parse(file.merging(env) { $1 })
     }
@@ -60,7 +65,8 @@ struct LLMConfig: Equatable {
             // DeepSeek's own API accepts images on its Flash model; other hosts are assumed text-only.
             vision = (url.host ?? "").hasSuffix("deepseek.com")
         }
-        return LLMConfig(apiKey: key, baseURL: url, model: model, vision: vision)
+        let stream = values["DEEPDIVE_STREAM"].map { !["0", "false", "no", "off"].contains($0.lowercased()) } ?? true
+        return LLMConfig(apiKey: key, baseURL: url, model: model, vision: vision, stream: stream)
     }
 
     /// Only https, except for a model running on this Mac (http://localhost).
@@ -270,12 +276,20 @@ final class LLMClient {
     /// Sends one chat completion request and returns the assistant message object. A busy or briefly
     /// unavailable service (429, 5xx, 529) or a dropped connection is retried a few times;
     /// `onRetry` hears about each retry before its pause.
-    func chat(messages: [JSON], tools: [JSON], onRetry: ((_ reason: String, _ attempt: Int, _ delay: TimeInterval) -> Void)? = nil) async throws -> JSON {
+    ///
+    /// The reply is streamed unless `DEEPDIVE_STREAM=0` or the provider does not support it; `onText`
+    /// then receives the reply text received so far (the whole text each time, not only the new piece),
+    /// as it arrives. Reasoning (`reasoning_content`) is never passed to it. Cancelling the calling task
+    /// cancels the request, a retry's pause and the stream.
+    func chat(messages: [JSON], tools: [JSON],
+              onRetry: ((_ reason: String, _ attempt: Int, _ delay: TimeInterval) -> Void)? = nil,
+              onText: ((String) -> Void)? = nil) async throws -> JSON {
         var attempt = 0
         while true {
             do {
-                return try await chatOnce(messages: messages, tools: tools)
+                return try await chatOnce(messages: messages, tools: tools, onText: onText)
             } catch {
+                if Task.isCancelled { throw CancellationError() }
                 let retryable: (reason: String, retryAfter: String?)?
                 if let e = error as? RetryableAPIError {
                     retryable = ("\(e.error.status)", e.retryAfter)
@@ -301,16 +315,39 @@ final class LLMClient {
         let retryAfter: String?
     }
 
-    private func chatOnce(messages: [JSON], tools: [JSON]) async throws -> JSON {
+    /// Set once the provider refused a streamed request; later requests on this client don't stream.
+    private let streamRefused = LockedFlag()
+
+    /// Error bodies are read up to this size.
+    static let maxErrorBody = 64 * 1024
+
+    /// Whether a 400 reply says the provider does not accept the `stream` parameter.
+    static func refusesStreaming(status: Int, body: String) -> Bool {
+        status == 400 && body.lowercased().contains("stream")
+    }
+
+    private func chatOnce(messages: [JSON], tools: [JSON], onText: ((String) -> Void)?) async throws -> JSON {
+        let stream = config.stream && !streamRefused.isSet
+        do {
+            return try await send(messages: messages, tools: tools, stream: stream, onText: onText)
+        } catch let e as APIError where stream && Self.refusesStreaming(status: e.status, body: e.body) {
+            // This provider doesn't support streaming: ask again the plain way, and from now on.
+            streamRefused.set()
+            return try await send(messages: messages, tools: tools, stream: false, onText: nil)
+        }
+    }
+
+    private func send(messages: [JSON], tools: [JSON], stream: Bool, onText: ((String) -> Void)?) async throws -> JSON {
         try checkAddress()
         var req = URLRequest(url: config.baseURL.appendingPathComponent("chat/completions"))
         req.httpMethod = "POST"
         req.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if stream { req.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept") }
         var body: [String: JSON] = [
             "model": .string(config.model),
             "messages": .array(messages),
-            "stream": false,
+            "stream": .bool(stream),
             "temperature": .number(0.2),
         ]
         if !tools.isEmpty {
@@ -319,15 +356,61 @@ final class LLMClient {
         }
         req.httpBody = try JSONEncoder().encode(JSON.object(body))
 
-        let (data, response) = try await session.data(for: req)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let (bytes, response) = try await session.bytes(for: req)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
         guard (200..<300).contains(status) else {
+            let data = try await Self.collect(bytes, limit: Self.maxErrorBody)
             let error = APIError(status: status, body: String(decoding: data, as: UTF8.self))
             if error.isTransient {
-                throw RetryableAPIError(error: error, retryAfter: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"))
+                throw RetryableAPIError(error: error, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))
             }
             throw error
         }
+        let contentType = (http?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        guard stream, contentType.contains("text/event-stream") else {
+            // Not streamed (or the provider answered with plain JSON anyway): one JSON document.
+            return try Self.decodeMessage(try await Self.collect(bytes, limit: nil), status: status)
+        }
+
+        var parser = ChatStreamParser()
+        var line: [UInt8] = []
+        var shown = ""
+        do {
+            for try await byte in bytes {
+                line.append(byte)
+                // Hand over whole lines, so events are parsed as soon as they are complete.
+                guard byte == 0x0A else { continue }
+                try Task.checkCancellation()
+                try parser.feed(line)
+                line.removeAll(keepingCapacity: true)
+                if let onText, parser.content != shown {
+                    shown = parser.content
+                    onText(shown)
+                }
+            }
+            try parser.feed(line)
+            return try parser.finish()
+        } catch let e as APIError where e.isTransient && !parser.receivedAny {
+            // The service reported "busy" before any of the reply arrived: same as a busy status code.
+            throw RetryableAPIError(error: e, retryAfter: nil)
+        } catch let e as URLError where e.code != .cancelled && parser.receivedAny && !Task.isCancelled {
+            // The connection broke after part of the reply arrived: say so plainly instead of a network code.
+            throw ChatStreamParser.Failure.incomplete
+        }
+    }
+
+    /// Reads a response body, at most `limit` bytes if given.
+    private static func collect(_ bytes: URLSession.AsyncBytes, limit: Int?) async throws -> Data {
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            if let limit, data.count >= limit { break }
+        }
+        return data
+    }
+
+    static func decodeMessage(_ data: Data, status: Int) throws -> JSON {
         let json = try JSONDecoder().decode(JSON.self, from: data)
         guard let message = json["choices"]?.array?.first?["message"] else {
             throw APIError(status: status, body: "响应里没有 choices[0].message：\(String(decoding: data, as: UTF8.self).prefix(300))")

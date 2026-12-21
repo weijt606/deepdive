@@ -23,6 +23,9 @@ DEEPDIVE_VISION=1
 # DEEPDIVE_VISION=0
 # DEEPDIVE_VISION=1
 
+# Streamed replies (on by default; DeepDive falls back by itself if a provider doesn't support them):
+# DEEPDIVE_STREAM=0
+
 # Voice (on by default). Speech is recognized on this Mac only; check with: deepdive --voice
 # Recognition language (default: your system language):
 # DEEPDIVE_VOICE_LANG=zh-CN

@@ -16,6 +16,7 @@ final class Stopper {
     func track<T>(_ task: Task<T, Never>?) {
         lock.lock()
         cancelCurrent = task.map { t in { t.cancel() } }
+        stopRequestedAt = nil
         lock.unlock()
     }
 
@@ -25,14 +26,27 @@ final class Stopper {
         lock.unlock()
     }
 
+    /// When the last stop was asked for (system uptime), until the agent reports that it stopped.
+    private var stopRequestedAt: TimeInterval?
+
     func stop() {
         lock.lock()
         let cancel = cancelCurrent
         cancelCurrent = nil
+        if cancel != nil { stopRequestedAt = ProcessInfo.processInfo.systemUptime }
         lock.unlock()
         guard let cancel else { return }
         cancel()
         onStop?()
+    }
+
+    /// Milliseconds since the stop was asked for, once; nil if the task was not stopped by the hotkey or Stop button.
+    func takeStopLatency(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let start = stopRequestedAt else { return nil }
+        stopRequestedAt = nil
+        return Int(((now - start) * 1000).rounded())
     }
 
     /// Needs Accessibility (or Input Monitoring) permission; returns false if the tap can't be created.

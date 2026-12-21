@@ -89,6 +89,8 @@ final class AppModel: ObservableObject, AgentHost {
     @Published private(set) var trusted = AXIsProcessTrusted()
     @Published private(set) var setup: [SetupItem] = []
     @Published var hud: HUDState = .hidden
+    /// The model's reply so far while it is thinking, shown in the status bar. Never written to the log file.
+    @Published private(set) var thought = ""
     @Published private(set) var level: Float = 0
     @Published var language: String {
         didSet { languageChanged() }
@@ -188,7 +190,7 @@ final class AppModel: ObservableObject, AgentHost {
     #if DEBUG
     /// Puts the model into a given state for UI snapshots.
     func preview(entries: [LogEntry] = [], setup: [SetupItem] = [], running: Bool = false, listening: Bool = false,
-                 trusted: Bool = true, hud: HUDState = .hidden, level: Float = 0) {
+                 trusted: Bool = true, hud: HUDState = .hidden, level: Float = 0, thought: String = "") {
         self.entries = entries
         self.setup = setup
         self.running = running
@@ -196,6 +198,7 @@ final class AppModel: ObservableObject, AgentHost {
         self.trusted = trusted
         self.hud = hud
         self.level = level
+        self.thought = thought
         modelName = "DeepSeek-V4.1-Flash"
     }
     #endif
@@ -414,6 +417,8 @@ final class AppModel: ObservableObject, AgentHost {
     private func show(_ state: HUDState) {
         hudID += 1
         hud = state
+        // Each step's thought starts empty; any other state replaces it.
+        thought = ""
     }
 
     /// Shows a state, then hides the bar unless something else replaced it meanwhile.
@@ -554,6 +559,14 @@ final class AppModel: ObservableObject, AgentHost {
 
     nonisolated func log(_ kind: LogKind, _ text: String) {
         Task { @MainActor in self.addLog(kind, text) }
+    }
+
+    nonisolated func showThought(_ text: String) {
+        Task { @MainActor in
+            // Only while the bar shows this task thinking (not the microphone, a dialog or an action).
+            guard self.running, self.phase == .idle, self.hud == .thinking else { return }
+            self.thought = Self.oneLine(text.split(whereSeparator: \.isNewline).last.map(String.init) ?? text, limit: 200)
+        }
     }
 
     func addLog(_ kind: LogKind, _ text: String) {

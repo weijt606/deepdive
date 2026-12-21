@@ -6,6 +6,12 @@ import Carbon.HIToolbox
 final class InputController {
     static let marker: Int64 = 0x4450_4456  // "DPDV"
     private let source = CGEventSource(stateID: .hidSystemState)
+    /// Receives the events instead of the system (tests only).
+    private let sink: ((CGEvent) -> Void)?
+
+    init(sink: ((CGEvent) -> Void)? = nil) {
+        self.sink = sink
+    }
 
     /// Mouse events start from the live modifier state; clear it so a held key (the talk key, say) never turns
     /// DeepDive's click into an Option-click or Command-click.
@@ -13,6 +19,7 @@ final class InputController {
         guard let event else { return }
         if clearFlags { event.flags = [] }
         event.setIntegerValueField(.eventSourceUserData, value: Self.marker)
+        if let sink { return sink(event) }
         event.post(tap: .cghidEventTap)
     }
 
@@ -20,6 +27,8 @@ final class InputController {
         post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left), clearFlags: true)
     }
 
+    /// Every button press is followed by its release, with nothing in between that can stop it, so a stop
+    /// never leaves the mouse button held down.
     func click(at p: CGPoint, double: Bool = false) {
         moveMouse(to: p)
         usleep(30_000)
@@ -53,6 +62,7 @@ final class InputController {
         let parts = text.components(separatedBy: "\n")
         for (i, part) in parts.enumerated() {
             if i > 0 {
+                if Task.isCancelled { throw CancellationError() }
                 guard stillInFront() else { throw ToolError("Another app came to the front while typing; stopped typing.") }
                 press(code: KeyMap.returnKey, flags: .maskShift)
             }
@@ -76,6 +86,8 @@ final class InputController {
         }
     }
 
+    /// Key down, then key up, always both. Modifiers are flags on these two events, never separate
+    /// key presses, so a stop can't leave a key or modifier held down.
     func press(code: CGKeyCode, flags: CGEventFlags = []) {
         let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
         let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)

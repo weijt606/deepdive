@@ -132,15 +132,17 @@ struct HUDView: View {
         switch model.hud {
         case .listening(let text): text.isEmpty ? "正在听…" : text
         case .recognizing(let text): text.isEmpty ? "识别中…" : text
-        case .thinking: "思考中…"
+        case .thinking: model.thought.isEmpty ? "思考中…" : model.thought
         case .acting(let text), .waiting(let text), .done(let text), .failed(let text), .hint(let text): text
         case .hidden: ""
         }
     }
 
+    /// Text that grows at its end (a live transcript, the model's reply as it arrives).
     private var isTranscript: Bool {
         switch model.hud {
         case .listening, .recognizing: true
+        case .thinking: !model.thought.isEmpty
         default: false
         }
     }
