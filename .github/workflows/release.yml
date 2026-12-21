@@ -1,0 +1,65 @@
+name: Release
+
+# Builds DeepDive.app on a version tag (v1.2.3) and attaches a zip to a draft GitHub release.
+# The app is ad-hoc signed: there is no Developer ID certificate yet, so it is not notarized.
+# The maintainer reviews the draft and publishes it by hand.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build release
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ env.TAG }}
+      - name: Check the tag matches the app version
+        run: |
+          VERSION="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/DeepDive/Version.swift)"
+          [ "v$VERSION" = "$TAG" ] || { echo "Tag $TAG does not match version $VERSION in Version.swift"; exit 1; }
+      - name: Test
+        run: swift test
+      - name: Build DeepDive.app (Apple silicon and Intel)
+        run: DEEPDIVE_UNIVERSAL=1 DEEPDIVE_SIGN_IDENTITY=- ./scripts/build-app.sh
+      - name: Package
+        run: |
+          ZIP="DeepDive-${TAG#v}.zip"
+          ditto -c -k --keepParent build/DeepDive.app "$ZIP"
+          shasum -a 256 "$ZIP" | tee "$ZIP.sha256"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+      - name: Release notes from the changelog
+        run: |
+          VERSION="${TAG#v}"
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if (index($0, "## " v) == 1) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "No CHANGELOG section for $VERSION"; exit 1; }
+          cat >> notes.md <<'NOTES'
+
+          ---
+          **Install:** download the zip, unzip it and move DeepDive.app to Applications. This build is not notarized: the first time, macOS blocks it. Open System Settings → Privacy & Security and click "Open Anyway", or build it yourself from source (see the README). Then grant Accessibility as described in the README. Each new version needs Accessibility granted again.
+
+          Check the download: `shasum -a 256 DeepDive-*.zip` must match the `.sha256` file.
+          NOTES
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" "$ZIP" "$ZIP.sha256" --draft --verify-tag --title "DeepDive ${TAG#v}" --notes-file notes.md

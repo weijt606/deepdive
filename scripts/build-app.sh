@@ -9,8 +9,11 @@ BUNDLE_ID="local.deepdive.DeepDive"
 APP="build/DeepDive.app"
 VERSION="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/DeepDive/Version.swift)"
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/deepdive"
+# DEEPDIVE_UNIVERSAL=1 builds for Apple silicon and Intel in one binary (used for releases).
+ARCHS=()
+if [ "${DEEPDIVE_UNIVERSAL:-0}" = "1" ]; then ARCHS=(--arch arm64 --arch x86_64); fi
+swift build -c release ${ARCHS[@]+"${ARCHS[@]}"}
+BIN="$(swift build -c release ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)/deepdive"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
