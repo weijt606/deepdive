@@ -38,6 +38,7 @@ struct StreamingTests {
         "role": "assistant",
         "content": "打开备忘录，然后新建笔记。",
         "reasoning_content": "The user wants a note.",
+        "usage": ["total_tokens": 9],
         "tool_calls": [
             ["id": "call_a", "type": "function", "function": ["name": "open_app", "arguments": "{\"name\": \"Notes\"}"]],
             ["id": "call_b", "type": "function", "function": ["name": "type_text", "arguments": "{\"text\": \"买牛奶\"}"]],
@@ -196,5 +197,23 @@ struct StreamingLimitTests {
         #expect(throws: ChatStreamParser.Failure.self) {
             for _ in 0..<((ChatStreamParser.maxTotalBytes / event.count) + 2) { try p.feed(event) }
         }
+    }
+}
+
+@Suite("Streaming usage")
+struct StreamingUsageTests {
+    @Test func usageFromTheLastEventIsKept() throws {
+        var p = ChatStreamParser()
+        try p.feed(Array("""
+        data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+        data: {"choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":30}}
+
+        data: [DONE]
+
+        """.utf8))
+        let m = try p.finish()
+        #expect(m["usage"]?["prompt_tokens"] == .number(1200))
+        #expect(m["content"]?.string == "ok")
     }
 }

@@ -25,6 +25,8 @@ DEEPDIVE_VISION=1
 
 # Streamed replies (on by default; DeepDive falls back by itself if a provider doesn't support them):
 # DEEPDIVE_STREAM=0
+# Prompt tokens a conversation may use before older steps are folded into a progress note (default 64000):
+# DEEPDIVE_CONTEXT_TOKENS=64000
 
 # Voice (on by default). Speech is recognized on this Mac only; check with: deepdive --voice
 # Recognition language (default: your system language):

@@ -47,6 +47,7 @@ struct ChatStreamParser {
     private var pending: [String] = []
 
     private(set) var content = ""
+    private(set) var usage: JSON?
     private(set) var reasoning = ""
     private var calls: [Int: ToolCall] = [:]
     private(set) var finishReason: String?
@@ -99,6 +100,8 @@ struct ChatStreamParser {
     /// The message in the shape of `choices[0].message` of a non-streaming reply.
     var message: JSON {
         var o: [String: JSON] = ["role": "assistant", "content": .string(content)]
+        // Rides along like in a plain reply; the agent reads it and never sends it back.
+        if let usage { o["usage"] = usage }
         if !reasoning.isEmpty { o["reasoning_content"] = .string(reasoning) }
         if !calls.isEmpty {
             o["tool_calls"] = .array(calls.keys.sorted().map { index in
@@ -164,6 +167,8 @@ struct ChatStreamParser {
         if let error = json["error"], error != .null {
             throw Self.serverFailure(error)
         }
+        // Token counts, when the provider sends them (often in a last event without choices).
+        if let u = json["usage"], u.object != nil { usage = u }
         guard let choice = json["choices"]?.array?.first else { return }  // e.g. a usage-only event
         receivedAny = true
         if let reason = choice["finish_reason"]?.string, !reason.isEmpty { finishReason = reason }

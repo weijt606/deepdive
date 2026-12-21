@@ -14,6 +14,12 @@
 - Better Chromium and Electron coverage: `AXEnhancedUserInterface` is turned on for known Chromium browsers and Electron apps while a task runs (and off again afterwards), and the window is read again once if the first reading comes back nearly empty. Inside web pages only what is in the page's viewport is listed, scroll bars are skipped, and a snapshot that runs out of time or nodes says so (#15)
 - The model's reply is streamed: the status bar shows what the model writes as it arrives, instead of only "thinking". Reasoning is not shown, and none of it goes to the log file. Retries for busy services, the https check and the redirect guard work as before; providers without streaming get plain requests automatically, and `DEEPDIVE_STREAM=0` turns it off. Actions still start once the whole reply has arrived (#28)
 - Stopping (⌃⌥Esc or Stop) takes effect in the middle of an action: it cancels a model request or reply in flight and a retry's pause, long typing (also between lines), scrolling, opening an app and the waits for apps and pages. A stopped typing action never presses its Return. Every key and mouse press is released. The window shows how long the stop took (#16)
+- Smarter context compaction for long tasks (#17):
+  - Before a request would pass 75% of the context budget (`DEEPDIVE_CONTEXT_TOKENS`, default 64000), older steps are replaced by one "Progress so far" message built from the model's own short progress notes and a list of earlier actions. The system prompt, every task, the latest screen and screenshot and the last few steps stay as they were, and tool calls always stay paired with their results. No extra model call
+  - The model is asked to start each reply in a multi-step task with one line "Progress: done …; next …"
+  - With vision on, only the most recent screenshot is kept (while click_point can still use it); older ones become a placeholder
+  - Token use is read from the API's `usage` when present and estimated otherwise; the log file records the tokens of each request, each task's total and every compaction (numbers only)
+  - Replaces the old reset after 150 messages; a reset remains as a safety net at 400
 
 ## 0.1.0 (2026-12-21)
 

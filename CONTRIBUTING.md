@@ -12,6 +12,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 |---|---|
 | `Agent.swift` | The observe → decide → act loop and tool execution |
 | `Tools.swift` | Tool definitions and the system prompt |
+| `Context.swift` | Token estimates, the context budget and compaction of long conversations |
 | `ScreenReader.swift` | Turns the accessibility tree into the text snapshot: focused window, panels, open menus, menu bar, other windows |
 | `SnapshotFormat.swift` | The testable parts of the snapshot: menu bar and window lines, time and element budgets, Chromium/Electron detection |
 | `SettingsView.swift` | Model & API settings panel, provider presets, connection test |

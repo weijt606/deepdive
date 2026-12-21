@@ -425,6 +425,11 @@ final class LLMClient {
         guard let message = json["choices"]?.array?.first?["message"] else {
             throw APIError(status: status, body: "响应里没有 choices[0].message：\(String(decoding: data, as: UTF8.self).prefix(300))")
         }
+        // Token counts ride along on the message; the agent reads them and never sends them back.
+        if let usage = json["usage"], var o = message.object {
+            o["usage"] = usage
+            return .object(o)
+        }
         return message
     }
 }

@@ -152,6 +152,7 @@ DeepDive 是独立的 App，系统权限只授给它自己，不会授给你的�
 | `DEEPDIVE_MODEL` | 默认 `deepseek-flash` |
 | `DEEPDIVE_VISION` | `1`/`0`，是否允许把截图发给模型 |
 | `DEEPDIVE_STREAM` | 设为 `0` 关闭流式回复（默认开）。服务商不支持流式时，DeepDive 会自动改用普通请求 |
+| `DEEPDIVE_CONTEXT_TOKENS` | 一段对话最多占用的输入 token 数，如 `64000` 或 `32k`（默认 `64000`）。下一次请求快超过它的 75% 时，较早的步骤会被压缩成一条简短的“目前进度”；任务、最新界面和最近几步保持原样。每次请求的 token 用量会写进日志 |
 | `DEEPDIVE_BLOCK_APPS` | 额外屏蔽的应用 bundle id，逗号分隔 |
 | `DEEPDIVE_ALLOW_APPS` | 从默认黑名单里放行的 bundle id，逗号分隔 |
 | `DEEPDIVE_BLOCK_DOMAINS` | 额外屏蔽的网站，逗号分隔，可以带路径，如 `example.com/admin` |
@@ -201,7 +202,7 @@ DeepDive 是**回合式 computer use**：你输入或说出任务，它看一眼
 - [ ] 更好地支持 Chrome、Electron 等网页技术做的应用
 - [x] 流式接收模型回复，边生成边显示在状态条上（[#28](https://github.com/weijt606/deepdive/issues/28)）
 - [x] 能在单个动作执行中途停止，而不只是在动作之间（[#16](https://github.com/weijt606/deepdive/issues/16)）
-- [ ] 长任务的上下文压缩做得更聪明
+- [x] 长任务的上下文压缩做得更聪明（[#17](https://github.com/weijt606/deepdive/issues/17)）：进度笔记、只保留最新一张截图、按预算统计 token
 
 ### 0.3.0：做成大家能直接安装的产品
 - [ ] 中英文界面（目前 App 里只有中文）

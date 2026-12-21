@@ -152,6 +152,7 @@ The model, address and API key are easiest to set in the app (⌘,). Everything 
 | `DEEPDIVE_MODEL` | Default `deepseek-flash` |
 | `DEEPDIVE_VISION` | `1`/`0`: allow sending screenshots to the model |
 | `DEEPDIVE_STREAM` | `0` turns off streamed replies (default on). DeepDive falls back to plain replies by itself when a provider doesn't support streaming |
+| `DEEPDIVE_CONTEXT_TOKENS` | Prompt tokens a conversation may use, such as `64000` or `32k` (default `64000`). Before a request would pass 75% of it, older steps are folded into a short "progress so far" note; the task, the latest screen and the last few steps are kept. Token use per request is written to the log |
 | `DEEPDIVE_BLOCK_APPS` | Extra bundle ids to block, comma-separated |
 | `DEEPDIVE_ALLOW_APPS` | Bundle ids to remove from the default blocklist, comma-separated |
 | `DEEPDIVE_BLOCK_DOMAINS` | Extra sites to block, comma-separated; may include a path, such as `example.com/admin` |
@@ -201,7 +202,7 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 - [ ] Better coverage of Chrome, Electron and other web-based apps
 - [x] Stream the model's reply and show it in the status bar as it arrives ([#28](https://github.com/weijt606/deepdive/issues/28))
 - [x] Stop in the middle of an action, not only between actions ([#16](https://github.com/weijt606/deepdive/issues/16))
-- [ ] Smarter context compaction for long tasks
+- [x] Smarter context compaction for long tasks ([#17](https://github.com/weijt606/deepdive/issues/17)): progress notes, only the latest screenshot kept, token tracking against a budget
 
 ### 0.3.0: A product people can install
 - [ ] English and Chinese UI (the app's strings are Chinese only today)
