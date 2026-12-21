@@ -8,7 +8,7 @@ import AppKit
 enum PrefKey {
     /// Ask before operating an app for the first time (default on).
     static let perAppConsent = "perAppConsent"
-    /// Apps the user allowed with L("Always Allow", "始终允许") (JSON list of `AllowedApp`).
+    /// Apps the user allowed with "Always Allow" (JSON list of `AllowedApp`).
     static let allowedApps = "allowedApps"
     /// Keep a local task history (default on).
     static let historyEnabled = "taskHistoryEnabled"
@@ -56,7 +56,7 @@ struct ConsentRequest: Equatable {
     }
 }
 
-/// An app the user allowed with L("Always Allow", "始终允许").
+/// An app the user allowed with "Always Allow".
 struct AllowedApp: Codable, Equatable, Identifiable {
     var key: String
     var name: String
@@ -64,7 +64,7 @@ struct AllowedApp: Codable, Equatable, Identifiable {
     var id: String { key }
 }
 
-/// L("Always Allow", "始终允许") decisions, kept in the app preferences on this Mac. Safe to use from any thread.
+/// "Always Allow" decisions, kept in the app preferences on this Mac. Safe to use from any thread.
 final class ConsentStore: @unchecked Sendable {
     private let defaults: UserDefaults
     private let lock = NSLock()
@@ -125,7 +125,7 @@ final class ConsentStore: @unchecked Sendable {
     }
 }
 
-/// Consent for the running task: stored approvals plus this task's L("Only This Time", "仅这一次") and L("Don't Allow", "不允许") answers.
+/// Consent for the running task: stored approvals plus this task's "Only This Time" and "Don't Allow" answers.
 final class ConsentGate: @unchecked Sendable {
     let store: ConsentStore
     /// Shows the dialog. Returns nil when the task was stopped while it was open (nothing is recorded).
@@ -140,7 +140,7 @@ final class ConsentGate: @unchecked Sendable {
         self.ask = ask
     }
 
-    /// A new task: L("Only This Time", "仅这一次") and L("Don't Allow", "不允许") answers from the previous one no longer apply.
+    /// A new task: "Only This Time" and "Don't Allow" answers from the previous one no longer apply.
     func beginTask() {
         lock.lock()
         once = []
