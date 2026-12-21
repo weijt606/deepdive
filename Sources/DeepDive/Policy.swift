@@ -101,12 +101,12 @@ struct Policy {
             if id == Bundle.main.bundleIdentifier || blockedBundleIDs.contains(id)
                 || blockedBundlePrefixes.contains(where: { id.hasPrefix($0) })
             {
-                return "应用 \(name ?? id) 在黑名单里"
+                return L("The app \(name ?? id) is on the blocklist", "应用 \(name ?? id) 在黑名单里")
             }
         }
         // Only fall back to the name when the app couldn't be resolved to a bundle id.
         if bundleID == nil, let lower = name?.lowercased(), blockedNameWords.contains(where: { lower.contains($0) }) {
-            return "应用 \(name!) 在黑名单里"
+            return L("The app \(name!) is on the blocklist", "应用 \(name!) 在黑名单里")
         }
         return nil
     }
@@ -120,16 +120,16 @@ struct Policy {
         if scheme != "http" && scheme != "https" {
             let lower = url.absoluteString.lowercased()
             if Self.allowedSpecialPages.contains(where: { lower.hasPrefix($0) }) { return nil }
-            return "\(scheme.isEmpty ? "这种" : scheme + "://") 页面（本地文件或浏览器内部页面）不允许读取"
+            return L("\(scheme.isEmpty ? "Such" : scheme + "://") pages (local files or internal browser pages) may not be read", "\(scheme.isEmpty ? "这种" : scheme + "://") 页面（本地文件或浏览器内部页面）不允许读取")
         }
-        guard let host = Self.normalizedHost(url) else { return "没有域名的网址不允许读取" }
+        guard let host = Self.normalizedHost(url) else { return L("Addresses without a domain may not be read", "没有域名的网址不允许读取") }
         let path = Self.normalizedPath(url)
         for rule in blockedDomains {
             let parts = rule.split(separator: "/", maxSplits: 1).map(String.init)
             let domain = parts[0]
             guard host == domain || host.hasSuffix("." + domain) else { continue }
             if parts.count == 2, !path.hasPrefix("/" + parts[1].lowercased()) { continue }
-            return "网站 \(host) 在黑名单里"
+            return L("The website \(host) is on the blocklist", "网站 \(host) 在黑名单里")
         }
         return nil
     }

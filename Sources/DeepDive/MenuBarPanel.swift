@@ -136,10 +136,10 @@ struct PanelView: View {
             Spacer()
             Button { model.showMainWindow() } label: { Image(systemName: "macwindow") }
                 .buttonStyle(.borderless)
-                .help("打开 DeepDive 窗口")
+                .help(L("Open the DeepDive window", "打开 DeepDive 窗口"))
             Button { model.panel?.hide() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                 .buttonStyle(.borderless)
-                .help("关闭面板（Esc）")
+                .help(L("Close the panel (Esc)", "关闭面板（Esc）"))
         }
     }
 
@@ -153,9 +153,9 @@ struct PanelView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!model.canRun)
-                .help(model.listening ? "点一下执行" : "点一下开始说话，再点一下执行")
+                .help(model.listening ? L("Click to run", "点一下执行") : L("Click to start talking, click again to run", "点一下开始说话，再点一下执行"))
             }
-            TextField(model.running ? "输入新指令可以打断当前任务…" : "要做什么？回车执行", text: $model.panelInput)
+            TextField(model.running ? L("Type a new task to interrupt the current one…", "输入新指令可以打断当前任务…") : L("What should be done? Press Return", "要做什么？回车执行"), text: $model.panelInput)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($focused)
@@ -170,7 +170,7 @@ struct PanelView: View {
                     Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(.red)
                 }
                 .buttonStyle(.plain)
-                .help("停止（⌃⌥Esc）")
+                .help(L("Stop (⌃⌥Esc)", "停止（⌃⌥Esc）"))
             } else {
                 Button { model.submitFromPanel() } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 26))
@@ -178,7 +178,7 @@ struct PanelView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(model.panelInput.isEmpty || !model.canRun ? Color.secondary.opacity(0.5) : Color.accentColor)
                 .disabled(model.panelInput.isEmpty || !model.canRun)
-                .help("执行（回车）")
+                .help(L("Run (Return)", "执行（回车）"))
             }
         }
     }
@@ -194,9 +194,9 @@ struct PanelView: View {
         case .acting(let text) where model.running:
             line(ProgressView().controlSize(.small), text)
         case _ where model.running:
-            line(ProgressView().controlSize(.small), "思考中…")
+            line(ProgressView().controlSize(.small), L("Thinking…", "思考中…"))
         default:
-            Text("DeepDive 会操作你正在用的应用，不会抢走它的焦点。⌃⌥Esc 随时停止。")
+            Text(L("DeepDive operates the app you are using without taking its focus. ⌃⌥Esc stops it at any time.", "DeepDive 会操作你正在用的应用，不会抢走它的焦点。⌃⌥Esc 随时停止。"))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -213,16 +213,16 @@ struct PanelView: View {
     private var recent: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("最近的任务").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                Text(L("Recent tasks", "最近的任务")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 Spacer()
-                Button("全部历史…") { model.showHistoryWindow() }
+                Button(L("Full History…", "全部历史…")) { model.showHistoryWindow() }
                     .buttonStyle(.link)
                     .font(.system(size: 11))
             }
             if !historyEnabled {
-                Text("任务历史已关闭（隐私与安全设置里可以打开）").font(.system(size: 11)).foregroundStyle(.tertiary)
+                Text(L("Task history is off (turn it on in Privacy & Safety)", "任务历史已关闭（隐私与安全设置里可以打开）")).font(.system(size: 11)).foregroundStyle(.tertiary)
             } else if history.entries.isEmpty {
-                Text("还没有任务记录").font(.system(size: 11)).foregroundStyle(.tertiary)
+                Text(L("No tasks yet", "还没有任务记录")).font(.system(size: 11)).foregroundStyle(.tertiary)
             } else {
                 ForEach(history.entries.prefix(4)) { entry in
                     HistoryRow(entry: entry, compact: true)
@@ -236,10 +236,10 @@ extension AppModel {
     /// One line for the panel and the menu bar menu.
     var statusText: String {
         switch activity {
-        case .setupNeeded: "需要完成设置"
-        case .listening: "正在听…"
-        case .working: "执行中…"
-        case .ready: voice.talkKey == .off ? "就绪" : "就绪：按住\(voice.talkKeyName) 说话"
+        case .setupNeeded: L("Setup needed", "需要完成设置")
+        case .listening: L("Listening…", "正在听…")
+        case .working: L("Working…", "执行中…")
+        case .ready: voice.talkKey == .off ? L("Ready", "就绪") : L("Ready: hold \(voice.talkKeyName) to talk", "就绪：按住\(voice.talkKeyName) 说话")
         }
     }
 }

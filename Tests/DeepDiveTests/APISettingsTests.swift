@@ -86,11 +86,11 @@ struct APISettingsTests {
 
     @Test func failuresAreExplainedPlainly() {
         #expect(ConnectionTest.explain(APIError(status: 401, body: "")).contains("API key"))
-        #expect(ConnectionTest.explain(APIError(status: 402, body: "")).contains("余额"))
-        #expect(ConnectionTest.explain(URLError(.cannotFindHost)).contains("地址"))
+        #expect(ConnectionTest.explain(APIError(status: 402, body: "")).contains(L("balance", "余额")))
+        #expect(ConnectionTest.explain(URLError(.cannotFindHost)).contains(L("address", "地址")))
         // The raw response body (which may echo request details) is not shown in the friendly text.
         #expect(!ConnectionTest.explain(APIError(status: 500, body: "secret-ish details")).contains("secret-ish"))
-        #expect(ConnectionTest.explain(APIError(status: 529, body: "worker overloaded")).contains("繁忙"))
+        #expect(ConnectionTest.explain(APIError(status: 529, body: "worker overloaded")).contains(L("busy", "繁忙")))
     }
 
     @Test func busyServicesAreRetried() {

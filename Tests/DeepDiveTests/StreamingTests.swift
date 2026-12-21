@@ -109,7 +109,7 @@ struct StreamingTests {
 
             """
         #expect(throws: ChatStreamParser.Failure.incomplete) { try Self.parse([Array(partial.utf8)]) }
-        #expect(ChatStreamParser.Failure.incomplete.localizedDescription.contains("断开"))
+        #expect(ChatStreamParser.Failure.incomplete.localizedDescription.contains(L("broke off", "断开")))
     }
 
     @Test func anErrorInTheMiddleOfTheStream() throws {

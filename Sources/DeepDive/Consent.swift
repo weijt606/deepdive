@@ -8,7 +8,7 @@ import AppKit
 enum PrefKey {
     /// Ask before operating an app for the first time (default on).
     static let perAppConsent = "perAppConsent"
-    /// Apps the user allowed with "始终允许" (JSON list of `AllowedApp`).
+    /// Apps the user allowed with L("Always Allow", "始终允许") (JSON list of `AllowedApp`).
     static let allowedApps = "allowedApps"
     /// Keep a local task history (default on).
     static let historyEnabled = "taskHistoryEnabled"
@@ -56,7 +56,7 @@ struct ConsentRequest: Equatable {
     }
 }
 
-/// An app the user allowed with "始终允许".
+/// An app the user allowed with L("Always Allow", "始终允许").
 struct AllowedApp: Codable, Equatable, Identifiable {
     var key: String
     var name: String
@@ -64,7 +64,7 @@ struct AllowedApp: Codable, Equatable, Identifiable {
     var id: String { key }
 }
 
-/// "始终允许" decisions, kept in the app preferences on this Mac. Safe to use from any thread.
+/// L("Always Allow", "始终允许") decisions, kept in the app preferences on this Mac. Safe to use from any thread.
 final class ConsentStore: @unchecked Sendable {
     private let defaults: UserDefaults
     private let lock = NSLock()
@@ -125,7 +125,7 @@ final class ConsentStore: @unchecked Sendable {
     }
 }
 
-/// Consent for the running task: stored approvals plus this task's "仅这一次" and "不允许" answers.
+/// Consent for the running task: stored approvals plus this task's L("Only This Time", "仅这一次") and L("Don't Allow", "不允许") answers.
 final class ConsentGate: @unchecked Sendable {
     let store: ConsentStore
     /// Shows the dialog. Returns nil when the task was stopped while it was open (nothing is recorded).
@@ -140,7 +140,7 @@ final class ConsentGate: @unchecked Sendable {
         self.ask = ask
     }
 
-    /// A new task: "仅这一次" and "不允许" answers from the previous one no longer apply.
+    /// A new task: L("Only This Time", "仅这一次") and L("Don't Allow", "不允许") answers from the previous one no longer apply.
     func beginTask() {
         lock.lock()
         once = []
@@ -161,11 +161,11 @@ final class ConsentGate: @unchecked Sendable {
     /// Why an app may not be read or operated yet, or nil if it may (blocked apps are the blocklist's job).
     /// Used right before reading the screen and before every action, so a missing answer fails closed.
     func blockReason(bundleID: String?, name: String?, policy: Policy) -> String? {
-        let shown = name ?? bundleID ?? "这个应用"
+        let shown = name ?? bundleID ?? L("this app", "这个应用")
         switch decision(bundleID: bundleID, name: name, policy: policy) {
         case .allowed, .blocked: return nil
-        case .denied: return "你没有允许 DeepDive 操作「\(shown)」"
-        case .ask: return "还没有得到你的允许操作「\(shown)」"
+        case .denied: return L("You did not allow DeepDive to operate “\(shown)”", "你没有允许 DeepDive 操作「\(shown)」")
+        case .ask: return L("You have not yet allowed DeepDive to operate “\(shown)”", "还没有得到你的允许操作「\(shown)」")
         }
     }
 
@@ -199,11 +199,11 @@ final class ConsentGate: @unchecked Sendable {
 /// The consent dialog. The default button (Return) is 不允许: as with the confirmation for risky actions,
 /// a reflexive Return must never let DeepDive read an app. There is no voice answer: consent takes a click.
 enum ConsentPrompt {
-    static func message(_ name: String) -> String { "允许 DeepDive 操作「\(name)」吗？" }
+    static func message(_ name: String) -> String { L("Allow DeepDive to operate “\(name)”?", "允许 DeepDive 操作「\(name)」吗？") }
 
     static func detail(_ name: String) -> String {
-        "允许后，DeepDive 会读取「\(name)」最前面的窗口（内容发给你设置的模型服务商），并在里面点击和输入。"
-            + "\n\n「仅这一次」只对当前任务有效；「始终允许」可以在“隐私与安全”设置里随时撤销。"
+        L("If you allow it, DeepDive reads the front window of “\(name)” (its content is sent to the model provider you set up) and clicks and types in it.", "允许后，DeepDive 会读取「\(name)」最前面的窗口（内容发给你设置的模型服务商），并在里面点击和输入。")
+            + L("\n\n“Only This Time” covers the current task only. You can revoke “Always Allow” at any time in Privacy & Safety.", "\n\n「仅这一次」只对当前任务有效；「始终允许」可以在“隐私与安全”设置里随时撤销。")
     }
 
     @MainActor
@@ -213,9 +213,9 @@ enum ConsentPrompt {
         alert.messageText = message(request.name)
         alert.informativeText = detail(request.name)
         if let url = request.appURL { alert.icon = NSWorkspace.shared.icon(forFile: url.path) }
-        alert.addButton(withTitle: "不允许")  // default (Return) is the safe choice
-        alert.addButton(withTitle: "仅这一次")
-        alert.addButton(withTitle: "始终允许")
+        alert.addButton(withTitle: L("Don't Allow", "不允许"))  // default (Return) is the safe choice
+        alert.addButton(withTitle: L("Only This Time", "仅这一次"))
+        alert.addButton(withTitle: L("Always Allow", "始终允许"))
         return alert
     }
 
@@ -238,7 +238,7 @@ extension Agent {
         guard let consent, let pid = ScreenReader.frontmostPID(), pid != getpid(),
               let app = NSRunningApplication(processIdentifier: pid)
         else { return }
-        let request = ConsentRequest(bundleID: app.bundleIdentifier, name: app.localizedName ?? "未知应用", appURL: app.bundleURL)
+        let request = ConsentRequest(bundleID: app.bundleIdentifier, name: app.localizedName ?? L("Unknown app", "未知应用"), appURL: app.bundleURL)
         guard await consent.ensure(request, policy: policy).asked else { return }
         // The dialog took focus; wait until the app is back in front before reading it.
         for _ in 0..<20 {

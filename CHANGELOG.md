@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The interface is in English or Chinese (#1), following the macOS language order or the per-app language in System Settings; permission prompts are translated too. The blocklist, risky labels and spoken confirmation keep covering both languages
 - Release builds: pushing a version tag builds DeepDive.app for Apple silicon and Intel (ad-hoc signed, not notarized) and attaches a zip with its SHA-256 to a draft GitHub release; `DEEPDIVE_UNIVERSAL=1 ./scripts/build-app.sh` builds the same locally (#20)
 - CI actions are pinned to a commit
 - Security fixes after a second audit:

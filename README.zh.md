@@ -208,7 +208,7 @@ DeepDive 是**回合式 computer use**：你输入或说出任务，它看一眼
 - [x] 长任务的上下文压缩做得更聪明（[#17](https://github.com/weijt606/deepdive/issues/17)）：进度笔记、只保留最新一张截图、按预算统计 token
 
 ### 0.3.0：做成大家能直接安装的产品
-- [ ] 中英文界面（目前 App 里只有中文）
+- [x] 中英文界面，跟随 macOS 的语言
 - [x] 菜单栏应用、悬浮面板和任务历史（[#18](https://github.com/weijt606/deepdive/issues/18)）
 - [x] 按应用授权（“允许 DeepDive 这次操作邮件”）（[#19](https://github.com/weijt606/deepdive/issues/19)）
 - [ ] 签名并公证的发布包、Homebrew Cask、自动更新（未签名的发布包已经可以下载）
@@ -238,7 +238,7 @@ swift test
 - 特别大的窗口和网页只读到上限为止（约 2.5 秒或 350 个元素），会告诉模型，模型可以滚动后再看
 - 在 Chrome、Edge、Brave、Arc、Vivaldi、Opera 和 Electron 应用里，任务运行期间 DeepDive 会打开 `AXEnhancedUserInterface`，让它们提供完整的界面信息。在任务结束前，这些应用的窗口动画和窗口管理工具可能不太正常
 - 快捷键按当前键盘布局里不按 Shift、Option 时的按键来找；需要按 Shift 才能打出的字符（比如 `?`）要写成它所在的键加 `shift`
-- App 界面目前只有中文（见 [#1](https://github.com/weijt606/deepdive/issues/1)）
+- App 界面有中文和英文，跟随 macOS 的首选语言顺序。只想改 DeepDive 的语言：系统设置 → 通用 → 语言与地区 → 应用程序
 - Spotlight 等系统浮层运行在单独的进程里，DeepDive 不会在里面操作；请改用打开应用和应用内搜索
 - 沙盒应用的打开/保存对话框里，可以按按钮，但不能按坐标点击
 - 语音需要本机有对应语言的听写离线模型；为了隐私，不会退回到云端识别

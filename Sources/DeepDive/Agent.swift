@@ -85,7 +85,7 @@ final class Agent {
         runEstimated = false
         let outcome = await runSteps(task: task, interrupting: interrupting)
         if runRequests > 0 {
-            log(.timing, "本次任务 tokens：\(runEstimated ? "约 " : "")输入 \(runPromptTokens)，输出 \(runCompletionTokens)，共 \(runRequests) 次请求")
+            log(.timing, L("Tokens for this task: \(runEstimated ? "about " : "")\(runPromptTokens) in, \(runCompletionTokens) out, \(runRequests) requests", "本次任务 tokens：\(runEstimated ? "约 " : "")输入 \(runPromptTokens)，输出 \(runCompletionTokens)，共 \(runRequests) 次请求"))
         }
         return outcome
     }
@@ -94,7 +94,7 @@ final class Agent {
         // Compaction keeps the conversation small; this is only a safety net.
         if messages.count > Context.hardMessageCap {
             reset()
-            log(.dim, "（对话太长，已清空之前的上下文）")
+            log(.dim, L("(The conversation got too long; earlier context was cleared)", "（对话太长，已清空之前的上下文）"))
         }
         lastScreenshot = nil
         tasksText += "\n" + task.lowercased()
@@ -109,7 +109,7 @@ final class Agent {
         for _ in 1...maxSteps {
             if Task.isCancelled { return stopped() }
 
-            log(.thinking, "思考中")
+            log(.thinking, L("Thinking", "思考中"))
             let started = Date()
             let reply: JSON
             do {
@@ -121,7 +121,7 @@ final class Agent {
                 log(.error, error.localizedDescription)
                 return .failed
             }
-            log(.timing, String(format: "模型用时 %.1fs", Date().timeIntervalSince(started)))
+            log(.timing, String(format: L("Model took %.1fs", "模型用时 %.1fs"), Date().timeIntervalSince(started)))
 
             messages.append(cleaned(reply))
             if let text = reply["content"]?.string.map(Self.stripThinking), !text.isEmpty {
@@ -131,7 +131,7 @@ final class Agent {
             let calls = reply["tool_calls"]?.array ?? []
             if calls.isEmpty {
                 // Model answered in plain text without a tool call: treat it as the end of the task.
-                log(.success, reply["content"]?.string.map(Self.stripThinking) ?? "完成")
+                log(.success, reply["content"]?.string.map(Self.stripThinking) ?? L("Done", "完成"))
                 return .finished
             }
 
@@ -179,15 +179,15 @@ final class Agent {
             await askConsentForFrontmost()
             await attachScreen(image: image)
         }
-        log(.warn, "已达到最多 \(maxSteps) 步，先停在这里。")
+        log(.warn, L("Reached the limit of \(maxSteps) steps, stopping here.", "已达到最多 \(maxSteps) 步，先停在这里。"))
         return .outOfSteps
     }
 
     /// Waits until the interface stops changing (see UISettle) and logs how long that took.
     private func waitForUI(_ timing: UISettle.Timing) async {
         guard let result = try? await settle.wait(timing) else { return }
-        let note = !result.observed ? "固定等待" : result.settled ? "\(result.changes) 处变化" : "到上限仍在变化"
-        log(.timing, String(format: "界面稳定 %.2fs（%@）", result.seconds, note))
+        let note = !result.observed ? L("fixed wait", "固定等待") : result.settled ? L("\(result.changes) changes", "\(result.changes) 处变化") : L("still changing at the time limit", "到上限仍在变化")
+        log(.timing, String(format: L("UI settled in %.2fs (%@)", "界面稳定 %.2fs（%@）"), result.seconds, note))
     }
 
     private func log(_ kind: LogKind, _ text: String) {
@@ -197,8 +197,8 @@ final class Agent {
     private func stopped() -> RunOutcome {
         // How long the stop took, from the hotkey or Stop button to here, where nothing is sent any more.
         // Shown in the window only (.dim lines are not written to the log file).
-        if let ms = Stopper.shared.takeStopLatency() { log(.dim, "（停止用时 \(ms) ms）") }
-        log(.warn, "已停止。")
+        if let ms = Stopper.shared.takeStopLatency() { log(.dim, L("(Stopped in \(ms) ms)", "（停止用时 \(ms) ms）")) }
+        log(.warn, L("Stopped.", "已停止。"))
         return .stopped
     }
 
@@ -216,13 +216,13 @@ final class Agent {
     private func compactIfNeeded(toolTokens: Int) {
         guard let plan = Context.plan(messages, fixedTokens: toolTokens, budget: contextBudget, meter: meter) else { return }
         if let problem = Context.pairingProblem(in: plan.messages) {
-            log(.timing, "上下文压缩被放弃：\(problem)")
+            log(.timing, L("Context compaction skipped: \(problem)", "上下文压缩被放弃：\(problem)"))
             return
         }
         let removed = messages.count - plan.messages.count
         messages = plan.messages
-        log(.dim, "（上下文较长，已把较早的步骤压缩成进度摘要）")
-        log(.timing, "压缩上下文：约 \(plan.before) → \(plan.after) tokens（预算 \(contextBudget)），去掉 \(removed) 条消息，保留最近 \(plan.keptSteps) 步")
+        log(.dim, L("(Long context: earlier steps were condensed into a progress summary)", "（上下文较长，已把较早的步骤压缩成进度摘要）"))
+        log(.timing, L("Context compacted: about \(plan.before) → \(plan.after) tokens (budget \(contextBudget)), \(removed) messages removed, last \(plan.keptSteps) steps kept", "压缩上下文：约 \(plan.before) → \(plan.after) tokens（预算 \(contextBudget)），去掉 \(removed) 条消息，保留最近 \(plan.keptSteps) 步"))
     }
 
     /// Logs the request's token use (numbers only) and calibrates the estimate with reported usage.
@@ -232,20 +232,20 @@ final class Agent {
             meter.calibrate(estimated: estimate, actual: usage.prompt)
             runPromptTokens += usage.prompt
             runCompletionTokens += usage.completion
-            log(.timing, "请求 tokens：输入 \(usage.prompt)，输出 \(usage.completion)（估算 \(estimate)，预算 \(contextBudget)）")
+            log(.timing, L("Request tokens: \(usage.prompt) in, \(usage.completion) out (estimated \(estimate), budget \(contextBudget))", "请求 tokens：输入 \(usage.prompt)，输出 \(usage.completion)（估算 \(estimate)，预算 \(contextBudget)）"))
         } else {
             let prompt = meter.calibrated(estimate)
             let completion = Context.estimateTokens(message: cleaned(reply))
             runEstimated = true
             runPromptTokens += prompt
             runCompletionTokens += completion
-            log(.timing, "请求 tokens：约输入 \(prompt)，输出 \(completion)（估算，接口未返回用量；预算 \(contextBudget)）")
+            log(.timing, L("Request tokens: about \(prompt) in, \(completion) out (estimated, the API reported no usage; budget \(contextBudget))", "请求 tokens：约输入 \(prompt)，输出 \(completion)（估算，接口未返回用量；预算 \(contextBudget)）"))
         }
     }
 
     private func sendToModel(tools: [JSON]) async throws -> JSON {
         let onRetry: (String, Int, TimeInterval) -> Void = { [weak self] reason, attempt, delay in
-            self?.log(.warn, String(format: "模型服务繁忙（%@），%.0f 秒后重试（第 %d/%d 次）", reason, delay, attempt, LLMClient.retryDelays.count))
+            self?.log(.warn, String(format: L("The model service is busy (%@), retrying in %.0f s (%d/%d)", "模型服务繁忙（%@），%.0f 秒后重试（第 %d/%d 次）"), reason, delay, attempt, LLMClient.retryDelays.count))
         }
         // The reply so far, shown in the status bar at most ten times a second.
         let throttle = Throttle(interval: 0.1)
@@ -293,12 +293,12 @@ final class Agent {
         var snap = reader.snapshot()
         if snap.retryAfterEnabling, !Task.isCancelled {
             // A Chromium or Electron app builds its accessibility tree only once asked: give it a moment.
-            log(.timing, "网页类应用刚开启辅助功能，稍等后重新读取")
+            log(.timing, L("Accessibility was just switched on in this web-based app; reading again shortly", "网页类应用刚开启辅助功能，稍等后重新读取"))
             settle.prepare()
             await waitForUI(.afterEnablingAccessibility)
             snap = reader.snapshot()
         }
-        if let reason = snap.blockedReason { log(.warn, "🔒 \(reason)，内容不会发给模型。") }
+        if let reason = snap.blockedReason { log(.warn, L("🔒 \(reason). Its content is not sent to the model.", "🔒 \(reason)，内容不会发给模型。")) }
         messages = Context.withNewScreen(messages, snapshot: snap.text, image: image,
                                          keepLastImage: vision && lastScreenshot != nil)
     }
@@ -327,12 +327,12 @@ final class Agent {
             case "click":
                 let el = try element(args)
                 let double = args["double"]?.bool ?? false
-                let what = "\(double ? "双击" : "点击") \(el.display)"
+                let what = L("\(double ? "Double-click" : "Click") \(el.display)", "\(double ? "双击" : "点击") \(el.display)")
                 // A double-click in Finder opens the file, and a script or app there could run.
                 let opensFile = Self.frontmostIsFinder() && (double || Self.isOpenMenuItem(role: el.role, label: el.label))
                 // A menu item does what its shortcut does: judge it like that shortcut, and like the submenu it is in.
                 let menuRisk = el.role.contains("MenuItem") ? Self.menuItemRisk(el.element) : nil
-                var shown = opensFile ? what + "（在访达里打开文件）" : what
+                var shown = opensFile ? what + L(" (opens a file in Finder)", "（在访达里打开文件）") : what
                 if let menuRisk { shown += "（\(menuRisk)）" }
                 try await approve(shown, risky: risky || opensFile || menuRisk != nil || Policy.looksRisky(el.label))
                 log(.action, what)
@@ -344,9 +344,9 @@ final class Agent {
                 let text = args["text"]?.string ?? ""
                 let el = try args["element_id"].map { _ in try element(args) }
                 let submit = args["submit"]?.bool ?? false
-                var what = "输入 \"\(LogPrivacy.typed(ScreenReader.truncate(text, 60)))\""
-                if let el { what += " 到 \(el.display)" }
-                if submit { what += " 并回车" }
+                var what = L("Type \"\(LogPrivacy.typed(ScreenReader.truncate(text, 60)))\"", "输入 \"\(LogPrivacy.typed(ScreenReader.truncate(text, 60)))\"")
+                if let el { what += L(" into \(el.display)", " 到 \(el.display)") }
+                if submit { what += L(" and press Return", " 并回车") }
                 let target = el?.element ?? currentPID().flatMap(ScreenReader.focusedElement)
                 let submitRisky = submit && !(target.map(Self.isSearchField) ?? false)
                 try await approve(what, risky: risky || submitRisky)
@@ -372,7 +372,7 @@ final class Agent {
 
             case "press_keys":
                 let keys = args["keys"]?.string ?? ""
-                let what = "按键 \(keys)"
+                let what = L("Press \(keys)", "按键 \(keys)")
                 let isEnter = Self.isEnterCombo(keys)
                 var keyRisky = Self.isDestructiveCombo(keys) || Self.isLauncherCombo(keys)
                     || (Self.frontmostIsFinder() && Self.isOpenCombo(keys))
@@ -390,7 +390,7 @@ final class Agent {
 
             case "focus_window":
                 let el = try element(args, window: true)
-                log(.action, "切换到窗口 \(el.display)")
+                log(.action, L("Switch to window \(el.display)", "切换到窗口 \(el.display)"))
                 guard ScreenReader.raise(window: el.element) else {
                     throw ToolError("Could not bring that window to the front.")
                 }
@@ -410,7 +410,7 @@ final class Agent {
                     throw ToolError("Blocked: \(reason). You may not open or operate it.")
                 }
                 try await requireConsent(appURL: appURL, bundleID: bundleID, name: app)
-                log(.action, "打开应用 \(app)")
+                log(.action, L("Open app \(app)", "打开应用 \(app)"))
                 let text = try await openApp(appURL, name: app)
                 return Outcome(text: text + " Wait for the new screen snapshot before acting.", halt: true)
 
@@ -429,9 +429,9 @@ final class Agent {
                 let host = Policy.normalizedHost(url) ?? ""
                 let known = Self.isKnownSite(host, tasks: tasksText)
                     || (approvedHosts.contains(host) && url.query == nil && url.fragment == nil)
-                try await approve("打开网址 \(ScreenReader.truncate(s, 200))", risky: risky || !known, recheck: false)
+                try await approve(L("Open URL \(ScreenReader.truncate(s, 200))", "打开网址 \(ScreenReader.truncate(s, 200))"), risky: risky || !known, recheck: false)
                 approvedHosts.insert(host)
-                log(.action, "打开网址 \(s)")
+                log(.action, L("Open URL \(s)", "打开网址 \(s)"))
                 settle.prepare()
                 guard NSWorkspace.shared.open(url) else { throw ToolError("Could not open \(s)") }
                 await waitForUI(.afterOpeningURL)
@@ -452,20 +452,20 @@ final class Agent {
                 case "right": (-3, 0)
                 default: (0, -3)
                 }
-                log(.action, "滚动 \(dir) ×\(steps)")
+                log(.action, L("Scroll \(dir) ×\(steps)", "滚动 \(dir) ×\(steps)"))
                 try input.scroll(at: point, dx: dx, dy: dy, steps: steps)
                 return Outcome(text: "Scrolled \(dir).")
 
             case "wait":
                 let seconds = min(max(args["seconds"]?.double ?? 1, 0), 10)
-                log(.action, String(format: "等待 %.1f 秒", seconds))
+                log(.action, String(format: L("Wait %.1f s", "等待 %.1f 秒"), seconds))
                 try await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
                 return Outcome(text: "Waited.")
 
             case "screenshot":
                 guard vision else { throw ToolError("Screenshots are not available with this model.") }
                 guard let pid = reader.lastPID else { throw ToolError("No app to capture") }
-                log(.action, "截图（只截当前窗口）")
+                log(.action, L("Screenshot (current window only)", "截图（只截当前窗口）"))
                 let shot = try await Screenshot.captureWindow(pid: pid)
                 lastScreenshot = shot
                 return Outcome(text: "Screenshot of the frontmost window (\(shot.width)x\(shot.height) px) is attached to the next message. click_point uses this image's pixel coordinates.", image: shot.dataURL)
@@ -481,10 +481,10 @@ final class Agent {
                 let p = shot.screenPoint(x: x, y: y)
                 let hitLabel = try checkPointBelongsToFrontmost(p)
                 let double = args["double"]?.bool ?? false
-                var what = "\(double ? "双击" : "点击") 截图坐标 (\(Int(x)), \(Int(y)))"
+                var what = L("\(double ? "Double-click" : "Click") at screenshot point (\(Int(x)), \(Int(y)))", "\(double ? "双击" : "点击") 截图坐标 (\(Int(x)), \(Int(y)))")
                 if !hitLabel.isEmpty { what += " \"\(ScreenReader.truncate(hitLabel, 40))\"" }
                 let opensFile = double && Self.frontmostIsFinder()
-                try await approve(opensFile ? what + "（在访达里打开文件）" : what, risky: risky || opensFile || Policy.looksRisky(hitLabel))
+                try await approve(opensFile ? what + L(" (opens a file in Finder)", "（在访达里打开文件）") : what, risky: risky || opensFile || Policy.looksRisky(hitLabel))
                 log(.action, what)
                 input.click(at: p, double: double)
                 return Outcome(text: "Clicked at (\(Int(x)), \(Int(y))).")
@@ -495,11 +495,11 @@ final class Agent {
                 guard let answer = await host?.ask(q) else {
                     return Outcome(text: "The user skipped the question.")
                 }
-                log(.dim, "（已回答）")  // the answer itself is not written to the log
+                log(.dim, L("(Answered)", "（已回答）"))  // the answer itself is not written to the log
                 return Outcome(text: "User answered: \(answer)")
 
             case "finish":
-                log(.success, args["summary"]?.string ?? "完成")
+                log(.success, args["summary"]?.string ?? L("Done", "完成"))
                 return Outcome(text: "Done.", finished: true)
 
             default:
@@ -508,7 +508,7 @@ final class Agent {
         } catch is CancellationError {
             return Outcome(text: "Cancelled by user.", halt: true)
         } catch let declined as Declined {
-            log(.warn, "已取消这一步：\(declined.what)")
+            log(.warn, L("Step cancelled: \(declined.what)", "已取消这一步：\(declined.what)"))
             return Outcome(text: "The user declined this action. Do not retry it; ask the user what to do instead, or finish.", halt: true)
         } catch {
             log(.error, error.localizedDescription)
@@ -642,9 +642,9 @@ final class Agent {
             glyph: (attr(item, "AXMenuItemCmdGlyph") as? NSNumber)?.intValue,
             modifiers: (attr(item, "AXMenuItemCmdModifiers") as? NSNumber)?.intValue)
         {
-            if isDestructiveCombo(combo) { return "相当于 \(combo)" }
-            if isLauncherCombo(combo) { return "相当于 \(combo)" }
-            if frontmostIsFinder(), isOpenCombo(combo) { return "在访达里打开文件" }
+            if isDestructiveCombo(combo) { return L("same as \(combo)", "相当于 \(combo)") }
+            if isLauncherCombo(combo) { return L("same as \(combo)", "相当于 \(combo)") }
+            if frontmostIsFinder(), isOpenCombo(combo) { return L("opens a file in Finder", "在访达里打开文件") }
         }
         var titles: [String] = []
         var el: AXUIElement? = item
@@ -656,7 +656,7 @@ final class Agent {
             if let t = attr(p, kAXTitleAttribute as String) as? String { titles.append(t) }
             el = p
         }
-        if let sub = titles.first(where: isRiskySubmenu) { return "「\(sub)」菜单里的项目" }
+        if let sub = titles.first(where: isRiskySubmenu) { return L("an item in the “\(sub)” menu", "「\(sub)」菜单里的项目") }
         return nil
     }
 

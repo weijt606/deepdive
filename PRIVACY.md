@@ -13,7 +13,7 @@ On every step of a task, DeepDive sends the following to **the model provider yo
 
 Before sending, DeepDive:
 
-- Asks before it reads an app for the first time in a task (per-app consent, on by default): until you click **仅这一次** or **始终允许**, nothing from that app is read or sent
+- Asks before it reads an app for the first time in a task (per-app consent, on by default): until you click **Only This Time** or **Always Allow**, nothing from that app is read or sent
 - Withholds everything from blocked apps and sites (see `deepdive --policy`)
 - Replaces strings that look like credentials (API keys, tokens, private keys, `password=` values) with `[REDACTED]`
 - Never reads the contents of password fields
@@ -41,8 +41,8 @@ If you handle personal data, customer data, or confidential work material, check
 - macOS Keychain: the API key you save in the app's settings (item "DeepDive API key"). It is sent only to the address you configured, which must be https (or http to this Mac); redirects to another server are not followed
 - App preferences: the model address, model name and screenshot switch you saved in the app
 - `~/.config/deepdive/config`, if you use it: your API key and settings (keep it at `chmod 600`)
-- App preferences: the apps you allowed with **始终允许** (bundle id, name and date). Review and remove them in **隐私与安全**. They are a convenience, not a barrier: any program running as your user can change app preferences, and an approval is tied to the bundle id only
-- `~/Library/Application Support/DeepDive/history.json` (readable only by you), unless you turn task history off: for each task, the task text with secrets redacted, how it ended (done, failed, stopped, out of steps, interrupted), when it started, how long it took, the number of steps and whether you spoke it. Screen content, the model's answers and summaries, and text typed for you are never stored in it. At most 200 tasks are kept. Clear it with **清除历史** in the task history or in **隐私与安全**, or delete the file
+- App preferences: the apps you allowed with **Always Allow** (bundle id, name and date). Review and remove them in **Privacy & Safety**. They are a convenience, not a barrier: any program running as your user can change app preferences, and an approval is tied to the bundle id only
+- `~/Library/Application Support/DeepDive/history.json` (readable only by you), unless you turn task history off: for each task, the task text with secrets redacted, how it ended (done, failed, stopped, out of steps, interrupted), when it started, how long it took, the number of steps and whether you spoke it. Screen content, the model's answers and summaries, and text typed for you are never stored in it. At most 200 tasks are kept. Clear it with **Clear History** in the task history or in **Privacy & Safety**, or delete the file
 - `~/Library/Logs/DeepDive/deepdive.log` (readable only by you): your tasks and the actions taken, including the labels of what was clicked, with secrets redacted. Text typed for you is recorded only as its length. The model's reasoning, questions and summaries, raw API replies and screen snapshots are never written to it. Delete it at any time.
 
 ## Using DeepDive responsibly

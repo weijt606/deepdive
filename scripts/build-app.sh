@@ -30,6 +30,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleName</key><string>DeepDive</string>
     <key>CFBundleDisplayName</key><string>DeepDive</string>
     <key>CFBundleExecutable</key><string>deepdive</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
@@ -37,12 +39,22 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSScreenCaptureUsageDescription</key><string>DeepDive 在你开启截图功能时，用截图让模型看清屏幕。</string>
-    <key>NSMicrophoneUsageDescription</key><string>DeepDive 在你按住说话键时录音，用本机语音识别把它转成文字。录音不会离开这台 Mac。</string>
-    <key>NSSpeechRecognitionUsageDescription</key><string>DeepDive 只用本机语音识别把你说的任务转成文字，不会把录音发到网上。</string>
+    <key>NSScreenCaptureUsageDescription</key><string>When you turn on screenshots, DeepDive uses them to let the model see the screen.</string>
+    <key>NSMicrophoneUsageDescription</key><string>DeepDive records while you hold the talk key and turns speech into text on this Mac. Recordings never leave this Mac.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>DeepDive uses only on-device speech recognition to turn your spoken tasks into text. Recordings are never sent over the network.</string>
 </dict>
 </plist>
 PLIST
+
+# The app's own texts are in the code (see Localization.swift). These folders translate the permission
+# prompts and tell macOS which languages the app has.
+mkdir -p "$APP/Contents/Resources/en.lproj" "$APP/Contents/Resources/zh-Hans.lproj"
+echo '/* English texts are in Info.plist. */' > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
+cat > "$APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<STRINGS
+"NSScreenCaptureUsageDescription" = "DeepDive 在你开启截图功能时，用截图让模型看清屏幕。";
+"NSMicrophoneUsageDescription" = "DeepDive 在你按住说话键时录音，用本机语音识别把它转成文字。录音不会离开这台 Mac。";
+"NSSpeechRecognitionUsageDescription" = "DeepDive 只用本机语音识别把你说的任务转成文字，不会把录音发到网上。";
+STRINGS
 
 # Hardened runtime blocks the microphone unless the app declares it.
 ENTITLEMENTS="build/DeepDive.entitlements"

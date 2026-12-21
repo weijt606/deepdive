@@ -113,17 +113,17 @@ final class ScreenReader {
         started = Date()
 
         guard let (app, pid) = Self.frontmostAppElement() else {
-            return ScreenSnapshot(text: "(无法获取最前方的应用)", pid: nil, blockedReason: nil)
+            return ScreenSnapshot(text: L("(The frontmost app could not be determined)", "(无法获取最前方的应用)"), pid: nil, blockedReason: nil)
         }
         lastPID = pid
         let running = NSRunningApplication(processIdentifier: pid)
-        let appName = running?.localizedName ?? "未知应用"
+        let appName = running?.localizedName ?? L("Unknown app", "未知应用")
         let others = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && $0.processIdentifier != pid }
             .compactMap(\.localizedName)
         let othersLine = others.isEmpty ? "" : "\nOther running apps: " + others.prefix(25).joined(separator: ", ")
 
-        if let reason = pid == getpid() ? "DeepDive 自己的窗口在最前面"
+        if let reason = pid == getpid() ? L("DeepDive's own window is in front", "DeepDive 自己的窗口在最前面")
             : policy.appBlockReason(bundleID: running?.bundleIdentifier, name: appName)
             ?? consent?.blockReason(bundleID: running?.bundleIdentifier, name: running?.localizedName, policy: policy)
         {

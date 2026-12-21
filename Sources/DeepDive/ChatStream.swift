@@ -19,9 +19,9 @@ struct ChatStreamParser {
 
         var errorDescription: String? {
             switch self {
-            case .incomplete: "模型的回复在中途断开了（没有收到结束标记），这一步没有执行。请重试。"
-            case .server(let message): "模型服务在回复途中报错：\(message.prefix(300))"
-            case .malformed(let text): "模型服务返回了无法解析的流式数据：\(text.prefix(200))"
+            case .incomplete: L("The model's reply broke off (no end marker received). This step was not carried out. Please try again.", "模型的回复在中途断开了（没有收到结束标记），这一步没有执行。请重试。")
+            case .server(let message): L("The model service reported an error during its reply: \(message.prefix(300))", "模型服务在回复途中报错：\(message.prefix(300))")
+            case .malformed(let text): L("The model service returned streaming data that cannot be parsed: \(text.prefix(200))", "模型服务返回了无法解析的流式数据：\(text.prefix(200))")
             }
         }
     }
@@ -63,7 +63,7 @@ struct ChatStreamParser {
     mutating func feed<S: Sequence>(_ bytes: S) throws where S.Element == UInt8 {
         for b in bytes {
             totalBytes += 1
-            if totalBytes > Self.maxTotalBytes { throw Failure.malformed("回复超过 \(Self.maxTotalBytes >> 20) MB") }
+            if totalBytes > Self.maxTotalBytes { throw Failure.malformed(L("reply larger than \(Self.maxTotalBytes >> 20) MB", "回复超过 \(Self.maxTotalBytes >> 20) MB")) }
             if afterCR {
                 afterCR = false
                 if b == 0x0A { continue }
@@ -75,7 +75,7 @@ struct ChatStreamParser {
                 try handleLine(text)
             } else {
                 line.append(b)
-                if line.count > Self.maxLineBytes { throw Failure.malformed("一行超过 \(Self.maxLineBytes >> 20) MB") }
+                if line.count > Self.maxLineBytes { throw Failure.malformed(L("line longer than \(Self.maxLineBytes >> 20) MB", "一行超过 \(Self.maxLineBytes >> 20) MB")) }
             }
         }
     }
@@ -138,7 +138,7 @@ struct ChatStreamParser {
         }
         guard field == "data" else { return }  // event:, id:, retry: carry nothing we need
         pending.append(String(value))
-        if pending.count > Self.maxPendingLines { throw Failure.malformed("一个事件的 data 行太多") }
+        if pending.count > Self.maxPendingLines { throw Failure.malformed(L("too many data lines in one event", "一个事件的 data 行太多")) }
         // Most servers send one JSON object per line; handle it right away, so a server that leaves out
         // the blank line between events still works. A JSON object spread over several data lines
         // waits for the blank line.

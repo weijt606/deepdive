@@ -185,7 +185,7 @@ enum Config {
 }
 
 struct InsecureAddress: LocalizedError {
-    var errorDescription: String? { "接口地址必须以 https:// 开头（只有本机的 http://localhost 例外），API key 没有发出。" }
+    var errorDescription: String? { L("The API address must start with https:// (except http://localhost on this Mac). The API key was not sent.", "接口地址必须以 https:// 开头（只有本机的 http://localhost 例外），API key 没有发出。") }
 }
 
 struct APIError: LocalizedError {
@@ -198,17 +198,20 @@ struct APIError: LocalizedError {
     /// A plain-language reason, without the response body.
     var plain: String {
         switch status {
-        case 401, 403: return "API key 不对，或者没有权限（\(status)）。请检查 key 是否复制完整。"
-        case 402: return "账户余额不足（402）。"
-        case 404: return "接口地址或模型名不对（404）。"
-        case 429: return "请求太频繁或额度用完了（429），稍后再试。"
-        case 300...399: return "接口把请求转到了另一个地址（\(status)），为了保护 API key 没有跟过去。请填写最终的接口地址。"
-        case 500, 502, 503, 504, 529: return "模型服务暂时繁忙或不可用（\(status)），稍后再试，或换一个服务商。"
-        default: return "接口返回错误 \(status)。"
+        case 401, 403: return L("The API key is wrong or has no access (\(status)). Check that you copied the whole key.", "API key 不对，或者没有权限（\(status)）。请检查 key 是否复制完整。")
+        case 402: return L("Your account balance is too low (402).", "账户余额不足（402）。")
+        case 404: return L("The API address or model name is wrong (404).", "接口地址或模型名不对（404）。")
+        case 429: return L("Too many requests, or your quota is used up (429). Try again later.", "请求太频繁或额度用完了（429），稍后再试。")
+        case 300...399: return L("The API redirected to another address (\(status)). DeepDive did not follow it, to protect your API key. Enter the final API address.", "接口把请求转到了另一个地址（\(status)），为了保护 API key 没有跟过去。请填写最终的接口地址。")
+        case 500, 502, 503, 504, 529: return L("The model service is busy or unavailable right now (\(status)). Try again later or use another provider.", "模型服务暂时繁忙或不可用（\(status)），稍后再试，或换一个服务商。")
+        default: return L("The API returned error \(status).", "接口返回错误 \(status)。")
         }
     }
 
-    var errorDescription: String? { "\(plain)\n接口原文：\(body.prefix(300))" }
+    var errorDescription: String? { "\(plain)\(Self.rawReplyMark)\(body.prefix(300))" }
+
+    /// Stands before the provider's raw reply. The log file keeps only what comes before it (see LogPrivacy).
+    static let rawReplyMark = "\n" + L("Raw reply: ", "接口原文：")
 }
 
 /// Follows a redirect only to the same scheme, host and port, so the Authorization header never
@@ -298,7 +301,7 @@ final class LLMClient {
                 if let e = error as? RetryableAPIError {
                     retryable = ("\(e.error.status)", e.retryAfter)
                 } else if let e = error as? URLError, e.code == .networkConnectionLost {
-                    retryable = ("连接中断", nil)
+                    retryable = (L("connection lost", "连接中断"), nil)
                 } else {
                     retryable = nil
                 }
@@ -376,7 +379,7 @@ final class LLMClient {
             // Not streamed (or the provider answered with plain JSON anyway): one JSON document.
             let data = try await Self.collect(bytes, limit: ChatStreamParser.maxTotalBytes + 1)
             guard data.count <= ChatStreamParser.maxTotalBytes else {
-                throw APIError(status: status, body: "回复超过 \(ChatStreamParser.maxTotalBytes >> 20) MB，已放弃。")
+                throw APIError(status: status, body: L("The reply is larger than \(ChatStreamParser.maxTotalBytes >> 20) MB and was dropped.", "回复超过 \(ChatStreamParser.maxTotalBytes >> 20) MB，已放弃。"))
             }
             return try Self.decodeMessage(data, status: status)
         }
@@ -427,7 +430,7 @@ final class LLMClient {
     static func decodeMessage(_ data: Data, status: Int) throws -> JSON {
         let json = try JSONDecoder().decode(JSON.self, from: data)
         guard let message = json["choices"]?.array?.first?["message"] else {
-            throw APIError(status: status, body: "响应里没有 choices[0].message：\(String(decoding: data, as: UTF8.self).prefix(300))")
+            throw APIError(status: status, body: L("The response has no choices[0].message: \(String(decoding: data, as: UTF8.self).prefix(300))", "响应里没有 choices[0].message：\(String(decoding: data, as: UTF8.self).prefix(300))"))
         }
         // Token counts ride along on the message; the agent reads them and never sends them back.
         if let usage = json["usage"], var o = message.object {
