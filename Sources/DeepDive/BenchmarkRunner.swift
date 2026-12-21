@@ -247,7 +247,7 @@ final class BenchmarkRunner {
         try? await Task.sleep(nanoseconds: 400_000_000)
     }
 
-    /// The person decides each manual check, after all tasks ran. L("Skip", "跳过") leaves it as manual.
+    /// The person decides each manual check, after all tasks ran. "Skip" leaves it as manual.
     private func askManual(tasks: [BenchTask], results: inout [BenchResult]) {
         for (i, task) in tasks.enumerated() where results[i].status == .manual {
             NSApp.activate(ignoringOtherApps: true)

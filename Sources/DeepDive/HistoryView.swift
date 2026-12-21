@@ -43,7 +43,7 @@ struct HistoryRow: View {
     }
 }
 
-/// The full task history, with L("Clear History", "清除历史").
+/// The full task history, with "Clear History".
 struct HistoryListView: View {
     @ObservedObject var history: TaskHistory
     @AppStorage(PrefKey.historyEnabled) private var enabled = true

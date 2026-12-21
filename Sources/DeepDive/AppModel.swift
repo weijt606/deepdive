@@ -754,7 +754,7 @@ final class AppModel: ObservableObject, AgentHost {
     }
 
     /// Speaks the fixed prompt, listens for at most five seconds and then answers the open dialog:
-    /// L("Go Ahead", "执行") only for a clear "确认" / "yes", L("Cancel", "取消") for everything else, silence included.
+    /// "Go Ahead" only for a clear "确认" / "yes", "Cancel" for everything else, silence included.
     /// The user can still click a button at any time; the first answer wins.
     private func listenForConfirmation() -> Task<Void, Never> {
         // From the prompt on, the talk key must not start a second recording.
