@@ -9,6 +9,7 @@ struct UIElementInfo {
     let label: String
     let frame: CGRect
     let display: String
+    var isDisabled: Bool { display.hasSuffix(" (disabled)") }
 }
 
 /// Turns the frontmost window's accessibility tree into a compact numbered list the model can act on.

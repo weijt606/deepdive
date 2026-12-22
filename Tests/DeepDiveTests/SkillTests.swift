@@ -122,6 +122,7 @@ struct SkillTests {
     @Test func fillingInParameters() {
         let skill = Skill(name: "n", task: "Send {what} to {who}, keep {this} {", parameters: ["what", "who"], steps: [], created: Date())
         #expect(skill.filledTask(["what": "{who}", "who": "Bob"]) == "Send {who} to Bob, keep {this} {")
+        #expect(skill.filledTask(["who": "Bob"]) == "Send {what} to Bob, keep {this} {")
     }
 
     @Test @MainActor func saveLoadAndDelete() throws {

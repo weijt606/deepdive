@@ -30,6 +30,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `MenuBarPanel.swift` | The non-activating quick panel opened from the menu bar |
 | `History.swift`, `HistoryView.swift` | The local task history and its list |
 | `Skill.swift`, `SkillsView.swift` | Saved skills: recording a task's steps, what may be stored, the files, and the dialogs |
+| `SkillReplay.swift` | Running a skill: matching steps to the screen, handing over to the model |
 | `PrivacySettingsView.swift` | Consent, history and menu-bar-only settings |
 | `Setup.swift` | Permission checklist and the buttons that fix each item |
 | `Screenshot.swift` | ScreenCaptureKit screenshots of the frontmost window only |

@@ -154,6 +154,8 @@ struct SkillsView: View {
     @State private var open: UUID?
     @State private var toDelete: Skill?
     @State private var failed = false
+    /// What is filled in for the open skill. Never stored.
+    @State private var values: [String: String] = [:]
 
     init(model: AppModel, open: UUID? = nil) {
         self.model = model
@@ -209,7 +211,10 @@ struct SkillsView: View {
 
     @ViewBuilder private func row(_ skill: Skill) -> some View {
         HStack {
-            Button { open = open == skill.id ? nil : skill.id } label: {
+            Button {
+                open = open == skill.id ? nil : skill.id
+                values = [:]
+            } label: {
                 HStack(spacing: 6) {
                     Image(systemName: open == skill.id ? "chevron.down" : "chevron.right").font(.system(size: 10)).frame(width: 12)
                     Text(skill.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
@@ -227,6 +232,25 @@ struct SkillsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(skill.task).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 SkillStepList(steps: skill.steps)
+                ForEach(skill.parameters, id: \.self) { name in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(name).font(.callout).lineLimit(1).frame(width: 110, alignment: .leading)
+                        TextField(L("Leave empty to let the model write it", "留空则由模型来写"),
+                                  text: Binding(get: { values[name] ?? "" }, set: { values[name] = $0 }), axis: .vertical)
+                            .lineLimit(1...4)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+                HStack {
+                    Text(L("If a step does not fit the screen, the model takes over.", "某一步和当前屏幕对不上时，由模型接着做。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L("Run", "运行")) {
+                        dismiss()
+                        model.run(skill, values: values)
+                    }
+                    .disabled(model.running || !model.canRun)
+                }
             }
             .padding(.leading, 18)
         }

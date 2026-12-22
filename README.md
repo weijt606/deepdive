@@ -93,6 +93,7 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 - **Menu bar icon:** shows whether DeepDive is ready, listening or working, and lets you start talking, stop a task or reopen the window. Closing the window keeps DeepDive running in the menu bar.
 - **Quick panel:** choose **Quick Panel** in the menu bar menu for a small floating panel with a task field, the microphone, the current step, a stop button and your latest tasks. It never takes the app you are in out of the front: it has keyboard focus only while you type, and gives it back before the task starts. To run DeepDive from the menu bar only, without a Dock icon, turn on **Show only in the menu bar** in **Privacy & Safety** (in the ⋯ menu or the menu bar menu).
 - **Task history:** **Task History** lists past tasks with how each ended, when, how long it took and how many steps. It is stored only on your Mac, without screen content, model answers or text typed for you. Clear it with **Clear History**, or turn it off in **Privacy & Safety**.
+- **Skills:** after a task finishes, **Save as Skill…** keeps its steps. Run it again from **Skills…** with new text. Steps that fit the screen run without the model; if one does not fit, the model takes over. Confirmations are asked as usual.
 
 ## How it works
 
@@ -216,7 +217,7 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 ### Exploring
 - [ ] Windows (UI Automation) and Linux (AT-SPI) backends; the agent loop is already separate from the macOS code
 - [x] Tested setups for local models served through OpenAI-compatible APIs (LM Studio; Ollama preset)
-- [ ] Reusable task "skills" and MCP integration
+- [ ] MCP integration, and starting skills by voice ([#22](https://github.com/weijt606/deepdive/issues/22)); saving and running skills is in
 
 ### Good first contributions
 - Try DeepDive on the apps you use and file what worked and what didn't with a [compatibility report](https://github.com/weijt606/deepdive/issues/new?template=compatibility.yml)
