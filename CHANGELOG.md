@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Save a finished task as a skill (#22): **Save as Skill…** below the task shows the steps by role and label before anything is stored. Typed texts become named parameters and are never stored; steps that depended on screen content (links, rows, text, page tabs, recent files, addresses with a query) are left to the model. Skills are readable JSON files in `~/Library/Application Support/DeepDive/skills/`, listed under **Skills…**
 - The agent reaches the Mac only through a `DesktopBackend` protocol (#21), with no change in behaviour. Its safety rules (blocklist, re-checks, confirmations, consent) are now tested end to end on a fake desktop
 
 ## 0.1.1 (2026-12-21)

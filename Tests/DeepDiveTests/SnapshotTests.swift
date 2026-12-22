@@ -125,6 +125,26 @@ struct SnapshotTests {
         try render(PrivacySettingsView(model: model), size: NSSize(width: 500, height: 560), name: "9-privacy-settings")
     }
 
+    static let sampleDraft: SkillDraft = {
+        var draft = SkillDraft(task: "Open Notes and write buy milk tomorrow")
+        let notes = "com.apple.Notes"
+        draft.add(SkillStep(action: .openApp, value: "Notes"))
+        draft.add(SkillStep(action: .click, app: notes, role: "AXButton", label: "New Note"))
+        draft.add(SkillStep(action: .typeText, app: notes, focusedRole: "AXTextArea"), typed: "buy milk tomorrow")
+        draft.add(.handOff)
+        draft.add(SkillStep(action: .click, app: notes, role: "AXMenuItem", label: "Delete", confirm: true))
+        return draft
+    }()
+
+    @Test func skills() throws {
+        let model = AppModel(preview: true)
+        try render(SaveSkillView(model: model, draft: Self.sampleDraft), size: NSSize(width: 520, height: 560), name: "11-save-skill")
+        let names = ["buy milk tomorrow": "text"]
+        let skill = try #require(Self.sampleDraft.skill(name: "New note", task: Self.sampleDraft.template(names: names), names: names))
+        #expect(model.saveSkill(skill))
+        try render(SkillsView(model: model, open: skill.id), size: NSSize(width: 520, height: 460), name: "12-skills")
+    }
+
     @Test func consentDialog() throws {
         _ = NSApplication.shared
         let alert = ConsentPrompt.alert(for: ConsentRequest(
