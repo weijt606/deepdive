@@ -27,5 +27,7 @@ jobs:
         run: swift build
       - name: Test
         run: swift test
+      - name: Dialog buttons
+        run: ./scripts/check-dialogs.sh
       - name: Release build
         run: swift build -c release

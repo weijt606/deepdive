@@ -426,10 +426,7 @@ private struct MicButton: View {
                     .fill(model.listening ? Color.red : Color.accentColor.opacity(model.voiceReady ? 1 : 0.35))
                     .frame(width: 34, height: 34)
                 if model.listening {
-                    Circle()
-                        .stroke(Color.red.opacity(0.35), lineWidth: 4)
-                        .frame(width: 34 + 16 * CGFloat(model.level), height: 34 + 16 * CGFloat(model.level))
-                        .animation(.easeOut(duration: 0.08), value: model.level)
+                    LevelRing(wave: model.waveform)
                 }
                 Image(systemName: model.listening ? "arrow.up" : "mic.fill")
                     .font(.system(size: 14, weight: .bold))

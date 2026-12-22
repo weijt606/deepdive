@@ -91,7 +91,7 @@ final class AppModel: ObservableObject, AgentHost {
     @Published var hud: HUDState = .hidden
     /// The model's reply so far while it is thinking, shown in the status bar. Never written to the log file.
     @Published private(set) var thought = ""
-    @Published private(set) var level: Float = 0
+    let waveform = Waveform()
     @Published var language: String {
         didSet { languageChanged() }
     }
@@ -206,6 +206,7 @@ final class AppModel: ObservableObject, AgentHost {
         hudController = HUDController(model: self)
         panel = PanelController(model: self)
         refreshSetup()
+        if voice.enabled { speech.warmUp(language: language) }
         // Ask for Accessibility once at launch: nothing works without it.
         if !trusted { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
     }
@@ -220,7 +221,7 @@ final class AppModel: ObservableObject, AgentHost {
         self.listening = listening
         self.trusted = trusted
         self.hud = hud
-        self.level = level
+        waveform.preview(level: level)
         self.thought = thought
         modelName = "DeepSeek-V4.1-Flash"
     }
@@ -304,6 +305,7 @@ final class AppModel: ObservableObject, AgentHost {
         UserDefaults.standard.set(language, forKey: VoiceSettings.languageDefaultsKey)
         speaker = Speaker(chinese: language.lowercased().hasPrefix("zh"))
         refreshSetup()
+        if voice.enabled { speech.warmUp(language: language) }
     }
 
     // MARK: - Running tasks
@@ -564,13 +566,15 @@ final class AppModel: ObservableObject, AgentHost {
         phase = .starting
         beginID += 1
         let id = beginID
+        let asked = Date()
         Task {
             if confirmHold {
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                try? await Task.sleep(nanoseconds: 150_000_000)
                 guard phase == .starting, beginID == id else { return }
             }
             speaker.stop()
-            show(.listening(""))
+            // "Listening" is shown only once sound arrives, so nobody speaks into a microphone that is still off.
+            show(.startingMic)
             if let problem = await SpeechInput.authorize() {
                 phase = .idle
                 refreshSetup()
@@ -588,7 +592,15 @@ final class AppModel: ObservableObject, AgentHost {
                         guard self.phase == .listening else { return }
                         self.show(.listening(text))
                     },
-                    onLevel: { level in self.level = level })
+                    onLevels: { levels in
+                        guard self.phase == .listening else { return }
+                        if self.hud == .startingMic {
+                            self.show(.listening(""))
+                            let ms = Int(Date().timeIntervalSince(asked) * 1000)
+                            self.addLog(.timing, L("Microphone ready \(ms) ms after the key or button", "按下后 \(ms) 毫秒麦克风就绪"))
+                        }
+                        self.waveform.add(levels)
+                    })
                 phase = .listening
                 listening = true
                 listenID += 1
@@ -629,14 +641,14 @@ final class AppModel: ObservableObject, AgentHost {
             return
         case .starting:
             phase = .idle
-            if case .listening = hud { show(.hidden) }
+            if hud == .startingMic { show(.hidden) }
             return
         case .listening:
             break
         }
         phase = .finishing
         listening = false
-        level = 0
+        waveform.stop()
         guard send else {
             stoppedForVoice = false
             speech.cancel()
@@ -711,14 +723,15 @@ final class AppModel: ObservableObject, AgentHost {
         alert.addButton(withTitle: L("Cancel", "取消"))  // default (Return) is the safe choice
         alert.addButton(withTitle: L("Go Ahead", "执行"))
         // The dialog stays the source of truth: a voice answer only presses one of its buttons.
-        let listener = byVoice ? listenForConfirmation() : nil
-        let response = await runAlert(alert, onCancel: .alertFirstButtonReturn)
+        let dialog = AlertRunner(alert)
+        let listener = byVoice ? listenForConfirmation(dialog) : nil
+        let response = await dialog.run(onCancel: .alertFirstButtonReturn)
         listener?.cancel()
         if byVoice {
             speaker.stop()
             speech.cancel()
             confirmingByVoice = false
-            level = 0
+            waveform.stop()
         }
         let approved = response == .alertSecondButtonReturn
         addLog(approved ? .dim : .warn, approved ? L("Confirmed: \(what)", "已确认：\(what)") : L("Cancelled: \(what)", "已取消：\(what)"))
@@ -727,36 +740,10 @@ final class AppModel: ObservableObject, AgentHost {
         return approved
     }
 
-    /// A button pressed by something other than the user's click (the voice answer).
-    private var pressedAlertButton: NSApplication.ModalResponse?
-
-    /// Shows an alert as app-modal, but handles its events a little at a time and yields between them,
-    /// so the main actor stays free: the status bar updates and voice recognition keep running while
-    /// it is open. (`runModal` would block every main-actor task until the dialog closes.)
-    /// Stopping the task closes the dialog with `onCancel`.
-    private func runAlert(_ alert: NSAlert, onCancel: NSApplication.ModalResponse) async -> NSApplication.ModalResponse {
-        alert.layout()
-        alert.window.center()
-        pressedAlertButton = nil
-        let session = NSApp.beginModalSession(for: alert.window)
-        defer {
-            NSApp.endModalSession(session)
-            alert.window.orderOut(nil)
-            pressedAlertButton = nil
-        }
-        while true {
-            let response = NSApp.runModalSession(session)
-            if response != .continue { return response }
-            if let pressed = pressedAlertButton { return pressed }
-            if Task.isCancelled { return onCancel }
-            try? await Task.sleep(nanoseconds: 15_000_000)
-        }
-    }
-
     /// Speaks the fixed prompt, listens for at most five seconds and then answers the open dialog:
     /// "Go Ahead" only for a clear "确认" / "yes", "Cancel" for everything else, silence included.
     /// The user can still click a button at any time; the first answer wins.
-    private func listenForConfirmation() -> Task<Void, Never> {
+    private func listenForConfirmation(_ dialog: AlertRunner) -> Task<Void, Never> {
         // From the prompt on, the talk key must not start a second recording.
         confirmingByVoice = true
         return Task { @MainActor in
@@ -772,7 +759,7 @@ final class AppModel: ObservableObject, AgentHost {
                         lastChange = Date()
                         self.show(.waiting(L("Listening: \(Self.oneLine(text, limit: 40))", "正在听：\(Self.oneLine(text, limit: 40))")))
                     },
-                    onLevel: { self.level = $0 })
+                    onLevels: { self.waveform.add($0) })
             } catch {
                 return
             }
@@ -786,12 +773,12 @@ final class AppModel: ObservableObject, AgentHost {
             }
             guard !Task.isCancelled else { return }
             let text = await speech.finish()
-            level = 0
+            waveform.stop()
             // The dialog may have been answered by a click while recognition finished.
             guard !Task.isCancelled else { return }
             let approved = VoiceSettings.isVoiceApproval(text)
             addLog(.dim, text.isEmpty ? L("Voice confirmation: no answer heard, treated as cancel", "语音确认：没听到回答，按取消处理") : L("Voice confirmation: heard “\(text)”, \(approved ? "going ahead" : "treated as cancel")", "语音确认：听到“\(text)”，\(approved ? "执行" : "按取消处理")"))
-            pressedAlertButton = approved ? .alertSecondButtonReturn : .alertFirstButtonReturn
+            dialog.press(approved ? .alertSecondButtonReturn : .alertFirstButtonReturn)
         }
     }
 
@@ -802,7 +789,7 @@ final class AppModel: ObservableObject, AgentHost {
         show(.waiting(L("Your permission is needed to operate “\(Self.oneLine(request.name, limit: 30))”", "要操作「\(Self.oneLine(request.name, limit: 30))」，需要你允许")))
         let previous = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps: true)
-        let response = await runAlert(ConsentPrompt.alert(for: request), onCancel: .alertFirstButtonReturn)
+        let response = await AlertRunner(ConsentPrompt.alert(for: request)).run(onCancel: .alertFirstButtonReturn)
         let answer: ConsentAnswer? = Task.isCancelled ? nil : ConsentPrompt.answer(for: response)
         switch answer {
         case .always: addLog(.dim, L("“\(request.name)” is now always allowed (you can revoke this in Privacy & Safety)", "已始终允许操作「\(request.name)」（可以在隐私与安全设置里撤销）"))
@@ -828,7 +815,7 @@ final class AppModel: ObservableObject, AgentHost {
         alert.addButton(withTitle: L("Answer", "回答"))
         alert.addButton(withTitle: L("Skip", "跳过"))
         alert.window.initialFirstResponder = field
-        let answered = await runAlert(alert, onCancel: .alertSecondButtonReturn) == .alertFirstButtonReturn
+        let answered = await AlertRunner(alert).run(onCancel: .alertSecondButtonReturn) == .alertFirstButtonReturn
         show(.thinking)
         restore(previous)
         return answered ? field.stringValue : nil
