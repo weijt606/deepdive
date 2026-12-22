@@ -7,6 +7,8 @@ enum HUDState: Equatable {
     case hidden
     /// A short tip, such as how to use the talk key.
     case hint(String)
+    /// The microphone is turning on; nothing is recorded yet.
+    case startingMic
     case listening(String)
     case recognizing(String)
     case thinking
@@ -89,7 +91,7 @@ struct HUDView: View {
 
     private var bar: some View {
         HStack(spacing: 12) {
-            icon.frame(width: 30, height: 30)
+            icon.frame(minWidth: 30, minHeight: 30, maxHeight: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
@@ -117,10 +119,10 @@ struct HUDView: View {
 
     @ViewBuilder private var icon: some View {
         switch model.hud {
-        case .listening: LevelMeter(level: model.level, color: .red)
-        case .recognizing, .thinking: ProgressView().controlSize(.small).tint(.white)
+        case .listening: WaveformView(wave: model.waveform)
+        case .startingMic, .recognizing, .thinking: ProgressView().controlSize(.small).tint(.white)
         case .acting: Image(systemName: "cursorarrow.motionlines").font(.system(size: 17)).foregroundStyle(.cyan)
-        case .waiting: Image(systemName: "hand.raised.fill").font(.system(size: 17)).foregroundStyle(.yellow)
+        case .waiting: WaitingIcon(wave: model.waveform)
         case .done: Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(.green)
         case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 17)).foregroundStyle(.orange)
         case .hint: Image(systemName: "keyboard").font(.system(size: 16)).foregroundStyle(.white.opacity(0.8))
@@ -130,6 +132,7 @@ struct HUDView: View {
 
     private var title: String {
         switch model.hud {
+        case .startingMic: L("Turning on the microphone…", "正在打开麦克风…")
         case .listening(let text): text.isEmpty ? L("Listening…", "正在听…") : text
         case .recognizing(let text): text.isEmpty ? L("Recognizing…", "识别中…") : text
         case .thinking: model.thought.isEmpty ? L("Thinking…", "思考中…") : model.thought
@@ -151,6 +154,7 @@ struct HUDView: View {
         let talk = model.voice.talkKey == .off ? nil : model.voice.talkKeyName
         switch model.hud {
         case .listening: return talk.map { L("Release \($0) to run · click or press any other key to cancel", "松开\($0) 执行 · 点鼠标或按其他键取消") } ?? L("Click 🎙 again to run", "再点一次 🎙 执行")
+        case .startingMic: return L("Speak when the waveform appears", "看到波形再开始说")
         case .recognizing: return L("Recognizing…", "识别中…")
         case .thinking, .acting: return L("⌃⌥Esc to stop", "⌃⌥Esc 停止") + (talk.map { L(" · hold \($0) to interrupt", " · 按住\($0) 插话") } ?? "")
         case .waiting: return L("Please choose in the DeepDive dialog", "请在 DeepDive 的对话框里选择")
@@ -162,7 +166,7 @@ struct HUDView: View {
     private var accent: Color {
         switch model.hud {
         case .listening: .red
-        case .acting, .thinking, .recognizing: .cyan
+        case .startingMic, .acting, .thinking, .recognizing: .cyan
         case .waiting: .yellow
         case .done: .green
         case .failed: .orange

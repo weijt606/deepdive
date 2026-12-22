@@ -13,7 +13,7 @@ On every step of a task, DeepDive sends the following to **the model provider yo
 
 Before sending, DeepDive:
 
-- Asks before it reads an app for the first time in a task (per-app consent, on by default): until you click **Only This Time** or **Always Allow**, nothing from that app is read or sent
+- Asks before it reads an app for the first time (per-app consent, on by default): until you click **Allow for 8 Hours** or **Always Allow**, nothing from that app is read or sent
 - Withholds everything from blocked apps and sites (see `deepdive --policy`)
 - Replaces strings that look like credentials (API keys, tokens, private keys, `password=` values) with `[REDACTED]`
 - Never reads the contents of password fields
@@ -24,7 +24,7 @@ Redaction is pattern-based and **cannot catch everything**. Assume that anything
 ## Voice
 
 - Speech is recognized by Apple's **on-device** speech recognizer. DeepDive sets `requiresOnDeviceRecognition`, so if your Mac has no on-device model for the language, it refuses to record rather than fall back to Apple's servers.
-- The microphone is only on while you hold the talk key (it turns on after a quarter second, so using the key as a modifier never records), or after you click 🎙 until you click again, and never longer than one minute per recording. A floating panel shows that DeepDive is listening. Pressing another key, clicking or scrolling while holding the talk key cancels the recording.
+- The microphone is only on while you hold the talk key (it turns on once the key has been down for 0.15 seconds, so a tap never records; pressing another key with it cancels), or after you click 🎙 until you click again, and never longer than one minute per recording. A floating panel shows that DeepDive is listening. Pressing another key, clicking or scrolling while holding the talk key cancels the recording.
 - Recordings are never saved or sent anywhere. Only the recognized text is used, exactly like a typed task: it is sent to your model provider and written to the local log (with secrets redacted).
 - Voice confirmation (`DEEPDIVE_VOICE_CONFIRM=1`, off by default): when a spoken task needs confirmation, DeepDive speaks a fixed prompt and then listens for at most five seconds, shown in the status bar. Only a clear "确认" / "yes" approves; the confirmation dialog is shown either way. The microphone cannot tell your voice from other sound, so do not turn this on while audio is playing.
 - Spoken feedback uses fixed phrases ("Done", "Please confirm") and never reads screen content aloud.

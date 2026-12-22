@@ -200,7 +200,8 @@ final class SpeechInput {
 
     /// A fresh engine per recording, so a changed input device (AirPods, USB mic) never meets a stale format.
     private var engine: AVAudioEngine?
-    private var recognizer: SFSpeechRecognizer?
+    /// Kept between recordings: creating a recognizer takes time.
+    private var loaded: (language: String, recognizer: SFSpeechRecognizer)?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognition: SFSpeechRecognitionTask?
     private var transcript = ""
@@ -240,13 +241,35 @@ final class SpeechInput {
         return nil
     }
 
-    /// `onLevel` receives the input loudness, 0...1, about 40 times a second.
+    /// Loads the recognizer and the audio system ahead of the first recording; loading them after the talk key
+    /// went down cost the first words. The audio engine is never started here, so nothing is recorded.
+    /// Does nothing before microphone access was granted.
+    func warmUp(language: String) {
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        Task.detached(priority: .utility) {
+            let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language))
+            _ = recognizer?.supportsOnDeviceRecognition
+            let engine = AVAudioEngine()
+            if engine.inputNode.outputFormat(forBus: 0).sampleRate > 0 { engine.prepare() }
+            await self.keep(recognizer, for: language)
+        }
+    }
+
+    private func keep(_ recognizer: SFSpeechRecognizer?, for language: String) {
+        guard let recognizer else { return }
+        loaded = (language, recognizer)
+    }
+
+    /// `onLevels` receives the input loudness, 0...1, one value per `Waveform.step` seconds of sound. Its first
+    /// call means that the microphone delivers sound.
     func start(language: String, onPartial: @escaping @MainActor (String) -> Void,
-               onLevel: @escaping @MainActor (Float) -> Void = { _ in }) throws {
+               onLevels: @escaping @MainActor ([Float]) -> Void = { _ in }) throws {
         cancel()
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.isAvailable else {
+        let known = loaded?.language == language ? loaded?.recognizer : nil
+        guard let recognizer = known ?? SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.isAvailable else {
             throw Failure.unsupported(language)
         }
+        keep(recognizer, for: language)
         guard recognizer.supportsOnDeviceRecognition else { throw Failure.noOnDeviceModel(language) }
 
         let request = SFSpeechAudioBufferRecognitionRequest()
@@ -258,10 +281,19 @@ final class SpeechInput {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw Failure.noMicrophone }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        let id = session
+        var waited = 0
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request.append(buffer)
-            let level = Self.level(of: buffer)
-            Task { @MainActor in onLevel(level) }
+            let levels = Self.levels(of: buffer)
+            let silent = Self.isDigitalSilence(buffer)
+            Task { @MainActor in
+                guard let self, self.session == id, self.engine != nil else { return }
+                // A microphone that is still turning on delivers zeros. A muted one does too: don't wait forever.
+                if silent, waited < 5 { waited += 1; return }
+                waited = 5
+                onLevels(levels)
+            }
         }
         engine.prepare()
         do {
@@ -272,11 +304,9 @@ final class SpeechInput {
         }
 
         self.engine = engine
-        self.recognizer = recognizer
         self.request = request
         transcript = ""
         ended = false
-        let id = session
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let done = (result?.isFinal ?? false) || error != nil
@@ -296,15 +326,26 @@ final class SpeechInput {
         }
     }
 
-    /// Loudness of a buffer mapped from -50...-10 dBFS to 0...1.
-    nonisolated static func level(of buffer: AVAudioPCMBuffer) -> Float {
-        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+    /// Loudness of each `Waveform.step` of a buffer (at least one value).
+    nonisolated static func levels(of buffer: AVAudioPCMBuffer) -> [Float] {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return [0] }
         let n = Int(buffer.frameLength)
-        var sum: Float = 0
-        for i in 0..<n { sum += samples[i] * samples[i] }
-        return loudness(rms: (sum / Float(n)).squareRoot())
+        let parts = max(1, Int((Double(n) / buffer.format.sampleRate / Waveform.step).rounded()))
+        return (0..<parts).map { part in
+            let range = (n * part / parts)..<(n * (part + 1) / parts)
+            guard !range.isEmpty else { return 0 }
+            var sum: Float = 0
+            for i in range { sum += samples[i] * samples[i] }
+            return loudness(rms: (sum / Float(range.count)).squareRoot())
+        }
     }
 
+    nonisolated static func isDigitalSilence(_ buffer: AVAudioPCMBuffer) -> Bool {
+        guard let samples = buffer.floatChannelData?[0] else { return true }
+        return (0..<Int(buffer.frameLength)).allSatisfy { samples[$0] == 0 }
+    }
+
+    /// Maps -50...-10 dBFS to 0...1.
     nonisolated static func loudness(rms: Float) -> Float {
         let db = 20 * log10(max(rms, 1e-6))
         return min(1, max(0, (db + 50) / 40))
@@ -340,7 +381,6 @@ final class SpeechInput {
         recognition?.cancel()
         recognition = nil
         request = nil
-        recognizer = nil
         session += 1
     }
 
@@ -362,21 +402,41 @@ final class SpeechInput {
 @MainActor
 final class Speaker {
     enum Phrase: CaseIterable {
-        case ok, done, stopped, failed, outOfSteps, needConfirm, question, notHeard, confirmByVoice
+        case ok, done, stopped, failed, outOfSteps, needConfirm, question, notHeard, confirmByVoice, sample
     }
 
     private let synth = AVSpeechSynthesizer()
     private let chinese: Bool
+    private var voice: AVSpeechSynthesisVoice?
+    private var loaded = false
 
     init(chinese: Bool) {
         self.chinese = chinese
     }
 
+    /// Looks the voice up again before the next phrase (another one was picked or installed).
+    func reloadVoice() {
+        loaded = false
+    }
+
+    private func currentVoice() -> AVSpeechSynthesisVoice? {
+        if !loaded {
+            let picked = UserDefaults.standard.string(forKey: ReplyVoice.defaultsKey(chinese: chinese))
+            voice = ReplyVoice.choose(from: ReplyVoice.installed(chinese: chinese), picked: picked)
+                .flatMap { AVSpeechSynthesisVoice(identifier: $0.id) }
+                ?? AVSpeechSynthesisVoice(language: chinese ? "zh-CN" : "en-US")
+            loaded = true
+        }
+        return voice
+    }
+
     func say(_ phrase: Phrase) {
         synth.stopSpeaking(at: .immediate)
         let utterance = AVSpeechUtterance(string: Self.text(phrase, chinese: chinese))
-        utterance.voice = AVSpeechSynthesisVoice(language: chinese ? "zh-CN" : "en-US")
-        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * 1.1)
+        utterance.voice = currentVoice()
+        // A little slower and lower than the default: calmer.
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
+        utterance.pitchMultiplier = 0.92
         synth.speak(utterance)
     }
 
@@ -384,12 +444,12 @@ final class Speaker {
         synth.stopSpeaking(at: .immediate)
     }
 
-    /// Speaks a phrase and returns once it has been said (at most 8 seconds), so the microphone
+    /// Speaks a phrase and returns once it has been said (at most 12 seconds), so the microphone
     /// does not pick up DeepDive's own voice.
     func sayAndWait(_ phrase: Phrase) async {
         say(phrase)
         try? await Task.sleep(nanoseconds: 150_000_000)
-        for _ in 0..<160 where synth.isSpeaking && !Task.isCancelled {
+        for _ in 0..<240 where synth.isSpeaking && !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         try? await Task.sleep(nanoseconds: 150_000_000)
@@ -405,6 +465,7 @@ final class Speaker {
         case .needConfirm: chinese ? "需要你确认" : "Please confirm"
         case .question: chinese ? "我有个问题" : "I have a question"
         case .notHeard: chinese ? "没听清，请再说一次" : "Sorry, I didn't catch that"
+        case .sample: chinese ? "好的，交给我吧，完成后告诉你。" : "Sure, leave it to me. I'll tell you when it's done."
         case .confirmByVoice: chinese ? "需要你确认。要执行请说：确认。说别的或不说话都会取消。" : "Please confirm. Say yes to go ahead. Anything else, or silence, cancels."
         }
     }

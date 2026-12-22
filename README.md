@@ -80,7 +80,7 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 - Speech is recognized **on your Mac only**. DeepDive refuses to record if your Mac has no on-device model for the language. To get one, turn on Dictation in System Settings → Keyboard and choose the language. Check with `deepdive --voice`.
 - macOS asks for **Microphone** and **Speech Recognition** permission the first time.
 - **Interrupt at any time:** hold the key while a task is running, and DeepDive stops and listens. Say the new instruction (for example "no, put it in Reminders instead") and it continues from there. Typing into the window while a task runs works the same way.
-- For tasks you spoke, DeepDive answers with short fixed phrases ("On it", "Done", "Please confirm"). It never reads screen content aloud.
+- For tasks you spoke, DeepDive answers with short fixed phrases ("On it", "Done", "Please confirm"). It never reads screen content aloud. Pick the voice in the ⋯ menu under **Reply Voice**; the voices that come with macOS are basic, better ones are free downloads in System Settings (**Download More Voices…**).
 
 ### The app at a glance
 
@@ -109,7 +109,7 @@ Voice is turned into text on your Mac before step 1, so the model only ever sees
 
 DeepDive is a standalone app, so macOS grants its permissions to DeepDive only, never to your terminal.
 
-- **Per-app consent:** the first time in a task that DeepDive wants to read or operate an app, it asks "Allow DeepDive to operate “Mail”?" with **Don't Allow** (the default button), **Only This Time** and **Always Allow**. Nothing from the app is read or sent to the model before you allow it. "Always" approvals are kept on your Mac by bundle id; review and remove them in **Privacy & Safety**. Consent always needs a click, also for spoken tasks. Blocked apps are never offered, whatever you allowed before.
+- **Per-app consent:** before DeepDive reads or operates an app for the first time, it asks "Allow DeepDive to operate “Mail”?" with **Don't Allow** (the default button), **Allow for 8 Hours** (ends earlier when DeepDive quits) and **Always Allow**. Nothing from the app is read or sent to the model before you allow it. "Always" approvals are kept on your Mac by bundle id; review and remove them, and end the 8-hour ones, in **Privacy & Safety**. Consent always needs a click, also for spoken tasks. Blocked apps are never offered, whatever you allowed before.
 - **Blocklist:** terminals, script runners (Script Editor, Automator, Shortcuts), password managers and crypto wallets, System Settings and system security prompts, code editors and IDEs, database clients, Docker Desktop, remote-desktop tools and iPhone Mirroring, Find My and Migration Assistant, cloud and API consoles, password-manager web vaults, account-security and token pages, local files and browser-internal pages (`file://`, `chrome://`), and DeepDive's own window are blocked by default. Their content is never sent to the model, and DeepDive sends no input while they are in front. See the full list with `deepdive --policy`.
 - **Credential redaction:** strings that look like API keys, tokens or private keys are replaced with `[REDACTED]` before anything is sent.
 - **Confirmation for risky actions:** sending, deleting, paying and submitting require your confirmation, and the default button is "Cancel". Pressing Return anywhere other than a search or address field counts as risky.
@@ -120,7 +120,7 @@ DeepDive is a standalone app, so macOS grants its permissions to DeepDive only, 
 - **Voice stays on your Mac:** recognition is on-device only, recordings are never saved or sent, and only the transcript goes to the model, just like a typed task.
 - **Local log only:** `~/Library/Logs/DeepDive/deepdive.log` keeps your tasks and the actions taken, including the labels of what was clicked, with secrets redacted. Text typed for you is logged only as its length; the model's reasoning, questions and summaries and raw API replies are left out. There is no telemetry.
 - **The API key goes to one address only:** https, or http only to this Mac (`localhost`), whichever way it was configured. A redirect to another server is not followed.
-- **Asks before opening an unknown site:** opening a site you did not name in your task (even the site already open, since its page could be the one asking), opening files in Finder (double-click or Open), and launcher shortcuts such as ⌘Space or ⌥Space need your confirmation. Typing stops if another app comes to the front.
+- **Asks before opening an unknown site:** opening a site you did not name in your task (even the site already open, since its page could be the one asking; a short search on Google, Bing or Baidu is fine), opening files in Finder (double-click or Open), and launcher shortcuts such as ⌘Space or ⌥Space need your confirmation. Typing stops if another app comes to the front.
 
 These safeguards reduce risk but cannot remove it. Read [PRIVACY.md](PRIVACY.md) to see what is sent to your model provider. Do not use DeepDive where a mistake would be unacceptable.
 

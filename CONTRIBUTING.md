@@ -26,6 +26,8 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `AppUI.swift` | SwiftUI window and menu bar |
 | `Localization.swift` | `L("English", "中文")` for every text the user sees; add both languages. Matching lists (blocklist, risky labels) always cover both |
 | `HUD.swift` | The floating status bar |
+| `Waveform.swift` | The moving waveform of the microphone input |
+| `AlertRunner.swift` | Shows dialogs without blocking voice, the status bar and the stop key |
 | `Consent.swift` | Per-app consent: the decision order, stored approvals, the dialog, and the agent's hooks |
 | `MenuBarPanel.swift` | The non-activating quick panel opened from the menu bar |
 | `History.swift`, `HistoryView.swift` | The local task history and its list |
@@ -44,6 +46,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 swift test                    # unit tests (no permissions needed)
 DEEPDIVE_SNAPSHOTS=/tmp/deepdive-ui swift test --filter SnapshotTests   # render the UI to PNGs for review
 swift scripts/make-readme-images.swift /tmp/deepdive-ui                 # then redraw the README illustrations in assets/
+./scripts/check-dialogs.sh    # click the buttons of invisible test dialogs (after changing AlertRunner)
 ./scripts/build-app.sh        # build and sign build/DeepDive.app
 open build/DeepDive.app
 ```

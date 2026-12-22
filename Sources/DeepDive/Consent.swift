@@ -1,7 +1,7 @@
 import AppKit
 
 // Per-app consent (#19): the first time in a task that DeepDive wants to read or operate an app, it asks
-// "允许 DeepDive 操作「邮件」吗？" with 不允许 / 仅这一次 / 始终允许. The screen is not read, and nothing is
+// "允许 DeepDive 操作「邮件」吗？" with 不允许 / 允许 8 小时 / 始终允许. The screen is not read, and nothing is
 // sent to the model, until the user allows it. The blocklist always wins: blocked apps are never offered.
 
 /// Keys for the app preferences added with consent, history and the menu bar panel.
@@ -18,7 +18,7 @@ enum PrefKey {
 
 /// The user's answer in the consent dialog.
 enum ConsentAnswer: Equatable {
-    case deny, once, always
+    case deny, temporary, always
 }
 
 /// What may happen with an app right now.
@@ -31,10 +31,10 @@ enum ConsentDecision: Equatable {
     /// Not decided yet: ask before reading or operating it.
     case ask
 
-    /// Blocked always wins over a stored approval; then "always", then this task's answers.
-    static func decide(blocked: Bool, enabled: Bool, alwaysAllowed: Bool, allowedOnce: Bool, deniedThisTask: Bool) -> ConsentDecision {
+    /// Blocked always wins over a stored approval; then "always" and "8 hours", then this task's "no".
+    static func decide(blocked: Bool, enabled: Bool, alwaysAllowed: Bool, allowedForNow: Bool, deniedThisTask: Bool) -> ConsentDecision {
         if blocked { return .blocked }
-        if !enabled || alwaysAllowed || allowedOnce { return .allowed }
+        if !enabled || alwaysAllowed || allowedForNow { return .allowed }
         if deniedThisTask { return .denied }
         return .ask
     }
@@ -125,26 +125,43 @@ final class ConsentStore: @unchecked Sendable {
     }
 }
 
-/// Consent for the running task: stored approvals plus this task's "Only This Time" and "Don't Allow" answers.
+/// Consent right now: stored approvals, "Allow for 8 Hours" answers (in memory only, so quitting ends them too)
+/// and this task's "Don't Allow" answers.
 final class ConsentGate: @unchecked Sendable {
     let store: ConsentStore
     /// Shows the dialog. Returns nil when the task was stopped while it was open (nothing is recorded).
     var ask: (@Sendable (ConsentRequest) async -> ConsentAnswer?)?
 
     private let lock = NSLock()
-    private var once: Set<String> = []
+    static let temporarySeconds: TimeInterval = 8 * 3600
+    /// When each temporary approval ends.
+    private var temporary: [String: Date] = [:]
+    private let now: @Sendable () -> Date
     private var denied: Set<String> = []
 
-    init(store: ConsentStore, ask: (@Sendable (ConsentRequest) async -> ConsentAnswer?)? = nil) {
+    init(store: ConsentStore, now: @escaping @Sendable () -> Date = { Date() }, ask: (@Sendable (ConsentRequest) async -> ConsentAnswer?)? = nil) {
         self.store = store
+        self.now = now
         self.ask = ask
     }
 
-    /// A new task: "Only This Time" and "Don't Allow" answers from the previous one no longer apply.
+    /// A new task: "Don't Allow" answers from the previous one no longer apply.
     func beginTask() {
         lock.lock()
-        once = []
         denied = []
+        lock.unlock()
+    }
+
+    /// Whether any "Allow for 8 Hours" answer still counts.
+    var hasTemporary: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return temporary.values.contains { $0 > now() }
+    }
+
+    func forgetTemporary() {
+        lock.lock()
+        temporary = [:]
         lock.unlock()
     }
 
@@ -152,10 +169,10 @@ final class ConsentGate: @unchecked Sendable {
         let key = ConsentRequest.key(bundleID: bundleID, name: name)
         let blocked = policy.appBlockReason(bundleID: bundleID, name: name) != nil
         lock.lock()
-        let (allowedOnce, deniedNow) = (once.contains(key), denied.contains(key))
+        let (allowedForNow, deniedNow) = (temporary[key].map { $0 > now() } ?? false, denied.contains(key))
         lock.unlock()
         return .decide(blocked: blocked, enabled: store.enabled, alwaysAllowed: store.isAlwaysAllowed(key),
-                       allowedOnce: allowedOnce, deniedThisTask: deniedNow)
+                       allowedForNow: allowedForNow, deniedThisTask: deniedNow)
     }
 
     /// Why an app may not be read or operated yet, or nil if it may (blocked apps are the blocklist's job).
@@ -182,15 +199,15 @@ final class ConsentGate: @unchecked Sendable {
         switch answer {
         case .always:
             store.allow(key: request.key, name: request.name)
-        case .once:
+        case .temporary:
             lock.lock()
-            once.insert(request.key)
+            temporary[request.key] = now().addingTimeInterval(Self.temporarySeconds)
             denied.remove(request.key)
             lock.unlock()
         case .deny:
             lock.lock()
             denied.insert(request.key)
-            once.remove(request.key)
+            temporary[request.key] = nil
             lock.unlock()
         }
     }
@@ -203,7 +220,7 @@ enum ConsentPrompt {
 
     static func detail(_ name: String) -> String {
         L("If you allow it, DeepDive reads the front window of “\(name)” (its content is sent to the model provider you set up) and clicks and types in it.", "允许后，DeepDive 会读取「\(name)」最前面的窗口（内容发给你设置的模型服务商），并在里面点击和输入。")
-            + L("\n\n“Only This Time” covers the current task only. You can revoke “Always Allow” at any time in Privacy & Safety.", "\n\n「仅这一次」只对当前任务有效；「始终允许」可以在“隐私与安全”设置里随时撤销。")
+            + L("\n\n“Allow for 8 Hours” also ends when DeepDive quits. You can revoke both at any time in Privacy & Safety.", "\n\n「允许 8 小时」在退出 DeepDive 后也会失效。两种允许都可以在“隐私与安全”设置里随时撤销。")
     }
 
     @MainActor
@@ -214,14 +231,14 @@ enum ConsentPrompt {
         alert.informativeText = detail(request.name)
         if let url = request.appURL { alert.icon = NSWorkspace.shared.icon(forFile: url.path) }
         alert.addButton(withTitle: L("Don't Allow", "不允许"))  // default (Return) is the safe choice
-        alert.addButton(withTitle: L("Only This Time", "仅这一次"))
+        alert.addButton(withTitle: L("Allow for 8 Hours", "允许 8 小时"))
         alert.addButton(withTitle: L("Always Allow", "始终允许"))
         return alert
     }
 
     static func answer(for response: NSApplication.ModalResponse) -> ConsentAnswer {
         switch response {
-        case .alertSecondButtonReturn: .once
+        case .alertSecondButtonReturn: .temporary
         case .alertThirdButtonReturn: .always
         default: .deny
         }

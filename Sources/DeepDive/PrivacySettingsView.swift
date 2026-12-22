@@ -10,6 +10,7 @@ struct PrivacySettingsView: View {
     @AppStorage(PrefKey.historyEnabled) private var historyOn = true
     @AppStorage(PrefKey.menuBarOnly) private var menuBarOnly = false
     @State private var allowed: [AllowedApp] = []
+    @State private var hasTemporary = false
 
     init(model: AppModel) {
         self.model = model
@@ -40,11 +41,22 @@ struct PrivacySettingsView: View {
                             }
                         }
                     }
+                    if hasTemporary {
+                        HStack {
+                            Text(L("Some apps are allowed for 8 hours.", "有应用处于“允许 8 小时”。"))
+                            Spacer()
+                            Button(L("End Now", "立即失效")) {
+                                model.consentGate.forgetTemporary()
+                                hasTemporary = false
+                            }
+                            .controlSize(.small)
+                        }
+                    }
                 } header: {
                     Text(L("Allowed apps", "已允许的应用"))
                 } footer: {
                     Text(consentOn
-                        ? L("“Only This Time” covers the current task only. After you remove an app, DeepDive asks again next time.", "“仅这一次”只对当前任务有效。移除后，下次会再问你。")
+                        ? L("“Allow for 8 Hours” also ends when DeepDive quits. After you remove an app, DeepDive asks again next time.", "“允许 8 小时”在退出 DeepDive 后也会失效。移除后，下次会再问你。")
                         : L("Off: DeepDive reads and operates the frontmost app without asking (except apps on the blocklist).", "已关闭：DeepDive 会直接读取和操作最前面的应用（黑名单除外）。"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -80,7 +92,10 @@ struct PrivacySettingsView: View {
         }
         .padding(24)
         .frame(width: 500, height: 560)
-        .onAppear { allowed = model.consentStore.apps }
+        .onAppear {
+            allowed = model.consentStore.apps
+            hasTemporary = model.consentGate.hasTemporary
+        }
     }
 
     private func revoke(_ app: AllowedApp) {
