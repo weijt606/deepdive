@@ -2,22 +2,22 @@
 
 ## Unreleased
 
+## 0.1.1 (2026-12-21)
+
+Asks before it touches a new app, speaks English, and fixes a missing confirmation in 0.1.0. Includes everything listed under 0.1.0 in the changelog.
+
 - The interface is in English or Chinese (#1), following the macOS language order or the per-app language in System Settings; permission prompts are translated too. The blocklist, risky labels and spoken confirmation keep covering both languages
-- Release builds: pushing a version tag builds DeepDive.app for Apple silicon and Intel (ad-hoc signed, not notarized) and attaches a zip with its SHA-256 to a draft GitHub release; `DEEPDIVE_UNIVERSAL=1 ./scripts/build-app.sh` builds the same locally (#20)
-- CI actions are pinned to a commit
 - Security fixes after a second audit:
   - Clicking a menu item is judged like its keyboard shortcut: File → Move to Trash (⌘⌫), Open (⌘O in Finder) and launcher items ask first, as do items in the Open With, Services and Quick Actions submenus; "trash" / "废纸篓" labels count as risky
   - Other windows whose pages could not be checked in time are listed without title or id (they were listed before)
   - History and bookmark menus are not read, so page titles of blocked sites in them are not sent
   - The release build job has read-only access and no stored credentials; a separate job creates the draft release. Tags are checked out as tags
   - SECURITY.md lists known limits: unauthenticated local model servers, settings any program of the user can change
-- Per-app consent (#19): the first time in a task that DeepDive wants to read or operate an app (before reading the screen, and before `open_app`), it asks "允许 DeepDive 操作「…」吗？" with 不允许 (default) / 仅这一次 / 始终允许. Nothing from the app is read or sent to the model before you allow it, and every action re-checks it. "Always" approvals are stored by bundle id and can be reviewed and removed in the new 隐私与安全 settings, where consent can also be turned off. The blocklist always wins, and consent cannot be given by voice
+- Per-app consent (#19): the first time in a task that DeepDive wants to read or operate an app (before reading the screen, and before `open_app`), it asks "Allow DeepDive to operate …?" with Don't Allow (default) / Only This Time / Always Allow. Nothing from the app is read or sent to the model before you allow it, and every action re-checks it. "Always" approvals are stored by bundle id and can be reviewed and removed in the new Privacy & Safety settings, where consent can also be turned off. The blocklist always wins, and consent cannot be given by voice
 - Menu bar quick panel (#18): a non-activating floating panel with a task field, microphone, progress, stop button and recent tasks. It has keyboard focus only while you type and hands it back before the task starts; while it has keyboard focus, DeepDive sends no input. Optional menu-bar-only mode without a Dock icon
-- Local task history (#18): task text (redacted), result, time, duration and step count, never screen content, model answers or typed text; at most 200 entries, with 清除历史 and an off switch
-- Benchmark harness (#12): 25 repeatable tasks in `bench/tasks.json` (Chinese and English, built-in apps, safety tests that must ask for confirmation), run inside the app from the menu **运行基准测试（开发者）…** after listing every task for confirmation. Results (success, steps, model calls, time, tokens; no screen or typed text) go to `~/Library/Logs/DeepDive/bench/`; `scripts/bench-report.swift` summarizes and compares runs for the CHANGELOG. First results pending
+- Local task history (#18): task text (redacted), result, time, duration and step count, never screen content, model answers or typed text; at most 200 entries, with Clear History and an off switch
+- Benchmark harness (#12): 25 repeatable tasks in `bench/tasks.json` (Chinese and English, built-in apps, safety tests that must ask for confirmation), run inside the app from the menu **Run Benchmark (Developer)…** after listing every task for confirmation. Results (success, steps, model calls, time, tokens; no screen or typed text) go to `~/Library/Logs/DeepDive/bench/`; `scripts/bench-report.swift` summarizes and compares runs for the CHANGELOG. First results pending
 - Compatibility report issue form (#5), linked from the READMEs and CONTRIBUTING
-- The snapshot now has a compact menu bar line (top-level menus with ids; a menu opened from it is listed in full) and a line with the app's other windows; the new `focus_window` tool brings one to the front so the next snapshot reads it. Windows of a browser showing a blocked site are listed without title or id. Floating panels and dialogs of the same app are read next to the focused window (#13)
-- Better Chromium and Electron coverage: `AXEnhancedUserInterface` is turned on for known Chromium browsers and Electron apps while a task runs (and off again afterwards), and the window is read again once if the first reading comes back nearly empty. Inside web pages only what is in the page's viewport is listed, scroll bars are skipped, and a snapshot that runs out of time or nodes says so (#15)
 - The model's reply is streamed: the status bar shows what the model writes as it arrives, instead of only "thinking". Reasoning is not shown, and none of it goes to the log file. Retries for busy services, the https check and the redirect guard work as before; providers without streaming get plain requests automatically, and `DEEPDIVE_STREAM=0` turns it off. Actions still start once the whole reply has arrived (#28)
 - Stopping (⌃⌥Esc or Stop) takes effect in the middle of an action: it cancels a model request or reply in flight and a retry's pause, long typing (also between lines), scrolling, opening an app and the waits for apps and pages. A stopped typing action never presses its Return. Every key and mouse press is released. The window shows how long the stop took (#16)
 - Smarter context compaction for long tasks (#17):
@@ -64,6 +64,10 @@ Real-time voice.
 - `meta+…` and `super+…` (which the key tool treats as Command) now count for the Cmd+Delete, launcher and Finder-open confirmations, as Cmd does
 - The config file accepts `export` followed by more than one space or a tab; config parsing is now `Config.parse(_:)` and covered by tests
 - More unit tests for key combos, thinking tags, risky labels, secret detection and config parsing (#3)
+- Release builds: pushing a version tag builds DeepDive.app for Apple silicon and Intel (ad-hoc signed, not notarized) and attaches a zip with its SHA-256 to a draft GitHub release; `DEEPDIVE_UNIVERSAL=1 ./scripts/build-app.sh` builds the same locally (#20)
+- CI actions are pinned to a commit
+- The snapshot now has a compact menu bar line (top-level menus with ids; a menu opened from it is listed in full) and a line with the app's other windows; the new `focus_window` tool brings one to the front so the next snapshot reads it. Windows of a browser showing a blocked site are listed without title or id. Floating panels and dialogs of the same app are read next to the focused window (#13)
+- Better Chromium and Electron coverage: `AXEnhancedUserInterface` is turned on for known Chromium browsers and Electron apps while a task runs (and off again afterwards), and the window is read again once if the first reading comes back nearly empty. Inside web pages only what is in the page's viewport is listed, scroll bars are skipped, and a snapshot that runs out of time or nodes says so (#15)
 
 ## 0.0.1 (2026-12-18)
 
