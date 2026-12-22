@@ -124,6 +124,7 @@ struct SpecialPageTests {
 
     @Test func findsSystemAppsOnlyInAppFolders() {
         #expect(Policy.installedApp(named: "Notes") != nil)
+        #expect(Policy.installedApp(named: "Finder")?.path == "/System/Library/CoreServices/Finder.app")
         #expect(Policy.installedApp(named: "/Users/x/Downloads/Notes") == nil)
         #expect(!Policy.isInAppFolder(URL(fileURLWithPath: NSHomeDirectory() + "/Downloads/Evil.app")))
         #expect(Policy.isInAppFolder(URL(fileURLWithPath: "/System/Applications/Notes.app")))

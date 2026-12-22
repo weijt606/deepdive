@@ -13,7 +13,7 @@ On every step of a task, DeepDive sends the following to **the model provider yo
 
 Before sending, DeepDive:
 
-- Asks before it reads an app for the first time in a task (per-app consent, on by default): until you click **Only This Time** or **Always Allow**, nothing from that app is read or sent
+- Asks before it reads an app for the first time (per-app consent, on by default): until you click **Allow for 8 Hours** or **Always Allow**, nothing from that app is read or sent
 - Withholds everything from blocked apps and sites (see `deepdive --policy`)
 - Replaces strings that look like credentials (API keys, tokens, private keys, `password=` values) with `[REDACTED]`
 - Never reads the contents of password fields
