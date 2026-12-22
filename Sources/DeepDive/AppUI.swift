@@ -28,6 +28,12 @@ struct ContentView: View {
                         }
                         if model.running {
                             WorkingRow(hud: model.hud).id("working")
+                        } else if model.skillDraft != nil {
+                            Button { model.showSaveSkill = true } label: {
+                                Label(L("Save as Skill…", "存为技能…"), systemImage: "square.and.arrow.down")
+                            }
+                            .controlSize(.small)
+                            .help(L("Keep the steps of this task to use again", "保留这次任务的步骤，以后可以再用"))
                         }
                     }
                     .padding(14)
@@ -49,6 +55,10 @@ struct ContentView: View {
         }
         .background(EmptyView().sheet(isPresented: $model.showHistory) { HistoryListView(history: model.history) })
         .background(EmptyView().sheet(isPresented: $model.showPrivacy) { PrivacySettingsView(model: model) })
+        .background(EmptyView().sheet(isPresented: $model.showSkills) { SkillsView(model: model) })
+        .background(EmptyView().sheet(isPresented: $model.showSaveSkill) {
+            if let draft = model.skillDraft { SaveSkillView(model: model, draft: draft) }
+        })
         .onAppear { model.openMainWindow = { openWindow(id: "main") } }
     }
 }
@@ -109,6 +119,7 @@ private struct Header: View {
                 Button(L("Model and API Settings…", "模型与 API 设置…")) { model.showSettings = true }
                 Button(L("Privacy & Safety…", "隐私与安全…")) { model.showPrivacy = true }
                 Button(L("Task History…", "任务历史…")) { model.showHistory = true }
+                Button(L("Skills…", "技能…")) { model.showSkills = true }
                 Button(L("Show Quick Panel", "显示快捷面板")) { model.panel?.show(typing: true) }
                 Divider()
                 Button(L("Read Current Window (Debug)", "读取当前窗口（调试）")) { model.dumpScreen() }.disabled(model.running || !model.trusted)
@@ -488,6 +499,11 @@ struct MenuBarContent: View {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
             model.showHistory = true
+        }
+        Button(L("Skills…", "技能…")) {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+            model.showSkills = true
         }
         Button(L("Quit DeepDive", "退出 DeepDive")) { NSApp.terminate(nil) }
             .keyboardShortcut("q")

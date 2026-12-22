@@ -103,6 +103,11 @@ final class AppModel: ObservableObject, AgentHost {
     @Published var showSettings = false
     @Published var showHistory = false
     @Published var showPrivacy = false
+    @Published var showSkills = false
+    @Published var showSaveSkill = false
+    let skills: SkillStore
+    /// The task that just finished, if it can be saved as a skill. It holds typed text: in memory only.
+    @Published private(set) var skillDraft: SkillDraft?
     /// The task field of the menu bar panel (separate from the window's).
     @Published var panelInput = ""
     let history: TaskHistory
@@ -167,6 +172,7 @@ final class AppModel: ObservableObject, AgentHost {
         language = voice.language
         speaker = Speaker(chinese: voice.chinese)
         history = TaskHistory(fileURL: preview ? nil : TaskHistory.defaultURL)
+        skills = SkillStore(folder: preview ? nil : SkillStore.defaultFolder)
         consentGate = ConsentGate(store: consentStore)
         guard !preview else { return }
         consentGate.ask = { [weak self] request in
@@ -328,6 +334,7 @@ final class AppModel: ObservableObject, AgentHost {
         guard !running else { return }
         agent?.reset()
         entries.removeAll()
+        skillDraft = nil
     }
 
     /// Runs a task. If one is already running, it is cancelled and the new instruction continues the conversation.
@@ -360,6 +367,7 @@ final class AppModel: ObservableObject, AgentHost {
         if !interrupting { consentGate.beginTask() }
         let started = Date()
         taskSteps = 0
+        skillDraft = nil
         running = true
         lastSuccess = nil
         lastError = nil
@@ -385,6 +393,7 @@ final class AppModel: ObservableObject, AgentHost {
                 self.start(next.text, viaVoice: next.viaVoice, interrupting: true)
                 return
             }
+            if outcome == .finished, let draft = agent.recording, draft.isWorthSaving { self.skillDraft = draft }
             // While the user is talking, the status bar belongs to the microphone.
             guard self.phase == .idle else { return }
             if self.speakingTask { self.speaker.say(Self.phrase(for: outcome)) }
@@ -402,6 +411,13 @@ final class AppModel: ObservableObject, AgentHost {
         guard UserDefaults.standard.object(forKey: PrefKey.historyEnabled) as? Bool ?? true else { return }
         history.record(.make(task: text, result: HistoryResult(outcome, interrupted: interrupted), started: started,
                              ended: Date(), steps: taskSteps, viaVoice: viaVoice))
+    }
+
+    func saveSkill(_ skill: Skill) -> Bool {
+        guard skills.save(skill) else { return false }
+        skillDraft = nil
+        addLog(.dim, L("Saved the skill “\(skill.name)”.", "已保存技能“\(skill.name)”。"))
+        return true
     }
 
     func showMainWindow() {

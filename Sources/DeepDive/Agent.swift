@@ -45,6 +45,10 @@ final class Agent {
     /// Tokens used by the current run, for the log: reported where the API gives usage, estimated otherwise.
     private var runPromptTokens = 0, runCompletionTokens = 0, runRequests = 0, runEstimated = false
     private var lastScreenshot: Screenshot?
+    /// The steps of the current or last task that worked, for "Save as Skill" (see Skill.swift). In memory only.
+    private(set) var recording: SkillDraft?
+    /// Whether the action being carried out needed the user's confirmation.
+    private var askedToConfirm = false
     /// The user's own tasks in this conversation, and the sites they approved: opening any other site asks first.
     private var tasksText = ""
     private var approvedHosts: Set<String> = []
@@ -66,6 +70,7 @@ final class Agent {
         lastScreenshot = nil
         tasksText = ""
         approvedHosts = []
+        recording = nil
     }
 
     // MARK: - Loop
@@ -96,6 +101,8 @@ final class Agent {
             log(.dim, L("(The conversation got too long; earlier context was cleared)", "（对话太长，已清空之前的上下文）"))
         }
         lastScreenshot = nil
+        // An interrupting instruction is only the end of a longer task, so it is no recipe by itself.
+        recording = interrupting ? nil : SkillDraft(task: task)
         tasksText += "\n" + task.lowercased()
         // The permission may have changed since the last task.
         messages[0] = ["role": "system", "content": .string(Tools.systemPrompt(vision: vision))]
@@ -148,9 +155,15 @@ final class Agent {
                     let outcome: Outcome
                     let trimmed = rawArgs.trimmingCharacters(in: .whitespacesAndNewlines)
                     if let args = trimmed.isEmpty ? JSON.object([:]) : JSON.parse(trimmed), args.object != nil {
+                        let step = recording == nil ? nil : skillStep(name: name, args: args)
+                        askedToConfirm = false
                         outcome = await execute(name: name, args: args)
+                        if var step, !outcome.failed {
+                            if step.step.action != .model { step.step.confirm = askedToConfirm }
+                            recording?.add(step.step, typed: step.typed)
+                        }
                     } else {
-                        outcome = Outcome(text: "Error: the arguments were not a valid JSON object.", halt: true)
+                        outcome = Outcome(text: "Error: the arguments were not a valid JSON object.", halt: true, failed: true)
                     }
                     result = outcome.text
                     finished = outcome.finished
@@ -314,6 +327,8 @@ final class Agent {
         var finished = false
         /// Stop the rest of the current batch (error or user refusal), so the model re-plans.
         var halt = false
+        /// The action did not happen, or not completely.
+        var failed = false
     }
 
     private func execute(name: String, args: JSON) async -> Outcome {
@@ -504,13 +519,13 @@ final class Agent {
                 throw ToolError("Unknown tool \(name)")
             }
         } catch is CancellationError {
-            return Outcome(text: "Cancelled by user.", halt: true)
+            return Outcome(text: "Cancelled by user.", halt: true, failed: true)
         } catch let declined as Declined {
             log(.warn, L("Step cancelled: \(declined.what)", "已取消这一步：\(declined.what)"))
-            return Outcome(text: "The user declined this action. Do not retry it; ask the user what to do instead, or finish.", halt: true)
+            return Outcome(text: "The user declined this action. Do not retry it; ask the user what to do instead, or finish.", halt: true, failed: true)
         } catch {
             log(.error, error.localizedDescription)
-            return Outcome(text: "Error: \(error.localizedDescription)", halt: true)
+            return Outcome(text: "Error: \(error.localizedDescription)", halt: true, failed: true)
         }
     }
 
@@ -523,6 +538,7 @@ final class Agent {
     /// `recheck: false` is for actions that don't send input to the app in front (opening a web address).
     private func approve(_ what: String, risky: Bool, recheck: Bool = true) async throws {
         guard risky else { return }
+        askedToConfirm = true
         guard await host?.confirm(what) ?? false else { throw Declined(what: what) }
         guard recheck else { return }
         // The dialog took focus; wait until the target app is back in front, then check everything again.
