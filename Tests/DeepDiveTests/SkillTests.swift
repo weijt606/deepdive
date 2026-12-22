@@ -66,6 +66,15 @@ struct SkillTests {
         #expect(draft.skill(name: "x", task: "t", names: [:]) == nil)
     }
 
+    @Test func passwordFieldsAndTogglesAreLeftToTheModel() async throws {
+        desktop.focused = ElementSummary(role: "AXTextField", subrole: "AXSecureTextField")
+        #expect(try await record([("type_text", ["text": "abc"])])?.steps.map(\.step) == [.handOff])
+        desktop.shown = [("AXTextField", "Password")]
+        #expect(try await record([("type_text", ["text": "abc", "element_id": 1])])?.steps.map(\.step) == [.handOff])
+        desktop.shown = [("AXCheckBox", "Wrap lines")]
+        #expect(try await record([("click", ["element_id": 1])])?.steps.map(\.step) == [.handOff])
+    }
+
     @Test func pageTabsAndRecentFilesAreContent() async throws {
         desktop.shown = [("AXRadioButton", "My bank")]
         desktop.focused = ElementSummary(role: "AXRadioButton", subrole: "AXTabButton")

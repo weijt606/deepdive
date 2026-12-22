@@ -153,11 +153,13 @@ struct SkillDraft: Equatable {
 /// Turns the model's tool calls into skill steps.
 enum SkillRecorder {
     /// Controls whose label names a command or a field. Rows, links, text and window titles are content.
+    /// Check boxes and disclosure triangles are left out: the same click again could switch them back.
     static let controlRoles: Set<String> = [
-        "AXButton", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
-        "AXDisclosureTriangle", "AXTextField", "AXTextArea", "AXComboBox", "AXSlider", "AXIncrementor",
+        "AXButton", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXRadioButton",
+        "AXTextField", "AXTextArea", "AXComboBox", "AXSlider", "AXIncrementor",
     ]
     static let maxLabelLength = 80
+    static let passwordField = "AXSecureTextField"
 
     /// Longer labels, labels with secrets and page tabs are content too.
     static func isStorable(role: String, subrole: String, label: String, menus: [String] = []) -> Bool {
@@ -217,7 +219,9 @@ extension Agent {
         if args["element_id"] != nil {
             guard let el = args["element_id"]?.int.flatMap({ backend.elements[$0] }) else { return (.handOff, nil) }
             let menus = el.role == "AXMenuItem" ? backend.menuItem(el.element).parentTitles : []
-            guard SkillRecorder.isStorable(role: el.role, subrole: backend.summary(of: el.element).subrole, label: el.label, menus: menus)
+            let subrole = backend.summary(of: el.element).subrole
+            guard subrole != SkillRecorder.passwordField,
+                  SkillRecorder.isStorable(role: el.role, subrole: subrole, label: el.label, menus: menus)
             else { return (.handOff, nil) }
             step.role = el.role
             step.label = el.label
@@ -229,8 +233,9 @@ extension Agent {
         case "type_text":
             step.action = .typeText
             if step.role == nil {
-                guard let focused = backend.focusedElement(pid: pid)?.role else { return (.handOff, nil) }
-                step.focusedRole = focused
+                guard let focused = backend.focusedElement(pid: pid), focused.subrole != SkillRecorder.passwordField
+                else { return (.handOff, nil) }
+                step.focusedRole = focused.role
             }
             if args["replace"]?.bool == true { step.replace = true }
             if args["submit"]?.bool == true { step.submit = true }
