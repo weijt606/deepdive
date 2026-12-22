@@ -235,14 +235,14 @@ extension Agent {
     /// If the user says no (or the dialog is stopped), the snapshot shows the app as blocked, so nothing
     /// from it reaches the model.
     func askConsentForFrontmost() async {
-        guard let consent, let pid = ScreenReader.frontmostPID(), pid != getpid(),
-              let app = NSRunningApplication(processIdentifier: pid)
+        guard let consent, let pid = backend.frontmostPID(), pid != getpid(),
+              let app = backend.app(pid: pid)
         else { return }
-        let request = ConsentRequest(bundleID: app.bundleIdentifier, name: app.localizedName ?? L("Unknown app", "未知应用"), appURL: app.bundleURL)
+        let request = ConsentRequest(bundleID: app.bundleID, name: app.name ?? L("Unknown app", "未知应用"), appURL: app.url)
         guard await consent.ensure(request, policy: policy).asked else { return }
         // The dialog took focus; wait until the app is back in front before reading it.
         for _ in 0..<20 {
-            if ScreenReader.frontmostPID() == pid { break }
+            if backend.frontmostPID() == pid { break }
             try? await Task.sleep(nanoseconds: 75_000_000)
         }
     }
@@ -260,7 +260,7 @@ extension Agent {
     }
 
     /// Before every action: the app in front must have been allowed.
-    func consentBlockReason(_ app: NSRunningApplication?) -> String? {
-        consent?.blockReason(bundleID: app?.bundleIdentifier, name: app?.localizedName, policy: policy)
+    func consentBlockReason(_ app: AppIdentity?) -> String? {
+        consent?.blockReason(bundleID: app?.bundleID, name: app?.name, policy: policy)
     }
 }

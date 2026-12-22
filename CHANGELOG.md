@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The agent reaches the Mac only through a `DesktopBackend` protocol (#21), with no change in behaviour. Its safety rules (blocklist, re-checks, confirmations, consent) are now tested end to end on a fake desktop
+
 ## 0.1.1 (2026-12-21)
 
 Asks before it touches a new app, speaks English, and fixes a missing confirmation in 0.1.0. Includes everything listed under 0.1.0 in the changelog.

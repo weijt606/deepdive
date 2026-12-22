@@ -18,6 +18,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `SettingsView.swift` | Model & API settings panel, provider presets, connection test |
 | `UISettle.swift` | Waits until the frontmost app stops changing (`AXObserver`) before the next snapshot |
 | `Input.swift` | Synthesized mouse and keyboard events |
+| `DesktopBackend.swift`, `MacBackend.swift` | What the agent needs from a desktop, and the Mac version of it. The agent decides whether an action may happen; the backend only does it. `AgentSafetyTests.swift` tests those decisions on a fake desktop |
 | `Policy.swift` | Blocklist, credential redaction, risky-action detection |
 | `LLMClient.swift` | OpenAI-compatible chat client; configuration from the environment, app settings (Keychain) and config file |
 | `ChatStream.swift` | Parses streamed replies (server-sent events) into the same message the non-streaming API returns |
