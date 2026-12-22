@@ -10,6 +10,8 @@ import AppKit
     alert.addButton(withTitle: "Answer")
     alert.addButton(withTitle: "Skip")
     alert.window.alphaValue = 0
+    // Transparent windows still catch the real mouse: keep it out of the test, and the test out of its way.
+    alert.window.ignoresMouseEvents = true
     return alert
 }
 

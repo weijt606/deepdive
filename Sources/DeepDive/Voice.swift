@@ -402,21 +402,41 @@ final class SpeechInput {
 @MainActor
 final class Speaker {
     enum Phrase: CaseIterable {
-        case ok, done, stopped, failed, outOfSteps, needConfirm, question, notHeard, confirmByVoice
+        case ok, done, stopped, failed, outOfSteps, needConfirm, question, notHeard, confirmByVoice, sample
     }
 
     private let synth = AVSpeechSynthesizer()
     private let chinese: Bool
+    private var voice: AVSpeechSynthesisVoice?
+    private var loaded = false
 
     init(chinese: Bool) {
         self.chinese = chinese
     }
 
+    /// Looks the voice up again before the next phrase (another one was picked or installed).
+    func reloadVoice() {
+        loaded = false
+    }
+
+    private func currentVoice() -> AVSpeechSynthesisVoice? {
+        if !loaded {
+            let picked = UserDefaults.standard.string(forKey: ReplyVoice.defaultsKey(chinese: chinese))
+            voice = ReplyVoice.choose(from: ReplyVoice.installed(chinese: chinese), picked: picked)
+                .flatMap { AVSpeechSynthesisVoice(identifier: $0.id) }
+                ?? AVSpeechSynthesisVoice(language: chinese ? "zh-CN" : "en-US")
+            loaded = true
+        }
+        return voice
+    }
+
     func say(_ phrase: Phrase) {
         synth.stopSpeaking(at: .immediate)
         let utterance = AVSpeechUtterance(string: Self.text(phrase, chinese: chinese))
-        utterance.voice = AVSpeechSynthesisVoice(language: chinese ? "zh-CN" : "en-US")
-        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * 1.1)
+        utterance.voice = currentVoice()
+        // A little slower and lower than the default: calmer.
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
+        utterance.pitchMultiplier = 0.92
         synth.speak(utterance)
     }
 
@@ -424,12 +444,12 @@ final class Speaker {
         synth.stopSpeaking(at: .immediate)
     }
 
-    /// Speaks a phrase and returns once it has been said (at most 8 seconds), so the microphone
+    /// Speaks a phrase and returns once it has been said (at most 12 seconds), so the microphone
     /// does not pick up DeepDive's own voice.
     func sayAndWait(_ phrase: Phrase) async {
         say(phrase)
         try? await Task.sleep(nanoseconds: 150_000_000)
-        for _ in 0..<160 where synth.isSpeaking && !Task.isCancelled {
+        for _ in 0..<240 where synth.isSpeaking && !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         try? await Task.sleep(nanoseconds: 150_000_000)
@@ -445,6 +465,7 @@ final class Speaker {
         case .needConfirm: chinese ? "需要你确认" : "Please confirm"
         case .question: chinese ? "我有个问题" : "I have a question"
         case .notHeard: chinese ? "没听清，请再说一次" : "Sorry, I didn't catch that"
+        case .sample: chinese ? "好的，交给我吧，完成后告诉你。" : "Sure, leave it to me. I'll tell you when it's done."
         case .confirmByVoice: chinese ? "需要你确认。要执行请说：确认。说别的或不说话都会取消。" : "Please confirm. Say yes to go ahead. Anything else, or silence, cancels."
         }
     }

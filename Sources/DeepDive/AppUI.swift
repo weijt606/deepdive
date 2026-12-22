@@ -121,6 +121,19 @@ private struct Header: View {
                 Button(L("Task History…", "任务历史…")) { model.showHistory = true }
                 Button(L("Skills…", "技能…")) { model.showSkills = true }
                 Button(L("Show Quick Panel", "显示快捷面板")) { model.panel?.show(typing: true) }
+                if model.voice.enabled {
+                    Menu(L("Reply Voice", "播报声音")) {
+                        Picker(L("Reply Voice", "播报声音"), selection: Binding(get: { model.replyVoice }, set: { model.replyVoice = $0 })) {
+                            Text(L("Automatic (calm male voice)", "自动（沉稳男声）")).tag("")
+                            ForEach(ReplyVoice.installed(chinese: model.repliesInChinese)) { Text($0.title).tag($0.id) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                        Divider()
+                        Button(L("Play a Sample", "试听")) { model.testReplyVoice() }
+                        Button(L("Download More Voices…", "下载更多声音…")) { ReplyVoice.openDownloads() }
+                    }
+                }
                 Divider()
                 Button(L("Read Current Window (Debug)", "读取当前窗口（调试）")) { model.dumpScreen() }.disabled(model.running || !model.trusted)
                 Button(L("Clear Conversation", "清空对话")) { model.clearConversation() }.disabled(model.running || model.entries.isEmpty)

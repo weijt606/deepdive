@@ -459,8 +459,10 @@ final class Agent {
                 let host = Policy.normalizedHost(url) ?? ""
                 let known = Self.isKnownSite(host, tasks: tasksText)
                     || (approvedHosts.contains(host) && url.query == nil && url.fragment == nil)
-                try await approve(L("Open URL \(ScreenReader.truncate(s, 200))", "打开网址 \(ScreenReader.truncate(s, 200))"), risky: risky || !known, recheck: false)
-                approvedHosts.insert(host)
+                let search = Policy.isPlainWebSearch(url)
+                try await approve(L("Open URL \(ScreenReader.truncate(s, 200))", "打开网址 \(ScreenReader.truncate(s, 200))"), risky: risky || !(known || search), recheck: false)
+                // A search nobody was asked about does not vouch for the search engine's other pages.
+                if !search { approvedHosts.insert(host) }
                 log(.action, L("Open URL \(s)", "打开网址 \(s)"))
                 backend.prepareToSettle()
                 guard backend.open(url) else { throw ToolError("Could not open \(s)") }

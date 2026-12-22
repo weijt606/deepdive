@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 import SwiftUI
 
 struct LogEntry: Identifiable {
@@ -198,6 +199,11 @@ final class AppModel: ObservableObject, AgentHost {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSetup() }
         }
+        NotificationCenter.default.addObserver(
+            forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.speaker.reloadVoice() }
+        }
         Stopper.shared.onStop = { [weak self] in
             Task { @MainActor in
                 // Stop means stop: drop any instruction queued behind the cancelled task.
@@ -307,6 +313,26 @@ final class AppModel: ObservableObject, AgentHost {
         UserDefaults.standard.removeObject(forKey: VoiceSettings.languageDefaultsKey)
     }
 
+    /// Whether the replies are spoken in Chinese; they follow the speech recognition language.
+    var repliesInChinese: Bool { language.lowercased().hasPrefix("zh") }
+
+    /// The voice picked for the replies ("" for automatic). Speaks a sample when changed.
+    var replyVoice: String {
+        get { UserDefaults.standard.string(forKey: ReplyVoice.defaultsKey(chinese: repliesInChinese)) ?? "" }
+        set {
+            objectWillChange.send()
+            UserDefaults.standard.set(newValue.isEmpty ? nil : newValue, forKey: ReplyVoice.defaultsKey(chinese: repliesInChinese))
+            speaker.reloadVoice()
+            testReplyVoice()
+        }
+    }
+
+    func testReplyVoice() {
+        // Never into an open microphone.
+        guard phase == .idle, !confirmingByVoice else { return }
+        speaker.say(.sample)
+    }
+
     private func languageChanged() {
         UserDefaults.standard.set(language, forKey: VoiceSettings.languageDefaultsKey)
         speaker = Speaker(chinese: language.lowercased().hasPrefix("zh"))
@@ -372,7 +398,7 @@ final class AppModel: ObservableObject, AgentHost {
         }
         entries.append(LogEntry(kind: .user, text: text, viaVoice: viaVoice))
         FileLog.write(.user, (viaVoice ? "🎙 " : "") + text)
-        // "仅这一次" lasts for one task; an instruction that interrupts it continues the same task.
+        // "不允许" lasts for one task; an instruction that interrupts it continues the same task.
         if !interrupting { consentGate.beginTask() }
         let started = Date()
         taskSteps = 0
@@ -818,7 +844,7 @@ final class AppModel: ObservableObject, AgentHost {
         let answer: ConsentAnswer? = Task.isCancelled ? nil : ConsentPrompt.answer(for: response)
         switch answer {
         case .always: addLog(.dim, L("“\(request.name)” is now always allowed (you can revoke this in Privacy & Safety)", "已始终允许操作「\(request.name)」（可以在隐私与安全设置里撤销）"))
-        case .once: addLog(.dim, L("“\(request.name)” is allowed for this task", "这次任务允许操作「\(request.name)」"))
+        case .temporary: addLog(.dim, L("“\(request.name)” is allowed for 8 hours", "8 小时内允许操作「\(request.name)」"))
         case .deny: addLog(.warn, L("You did not allow “\(request.name)”", "你没有允许操作「\(request.name)」"))
         case nil: break
         }

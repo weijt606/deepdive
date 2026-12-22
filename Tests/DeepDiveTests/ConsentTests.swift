@@ -28,29 +28,29 @@ private final class FakeDialog: @unchecked Sendable {
     var shown: [String] = []
     init(_ answer: ConsentAnswer?) { self.answer = answer }
     func gate(_ store: ConsentStore) -> ConsentGate {
-        ConsentGate(store: store) { [self] request in
+        ConsentGate(store: store, ask: { [self] request in
             shown.append(request.name)
             return answer
-        }
+        })
     }
 }
 
 @Suite("Per-app consent: decision order")
 struct ConsentDecisionTests {
     @Test func blockedWinsOverEverything() {
-        #expect(ConsentDecision.decide(blocked: true, enabled: true, alwaysAllowed: true, allowedOnce: true, deniedThisTask: false) == .blocked)
-        #expect(ConsentDecision.decide(blocked: true, enabled: false, alwaysAllowed: false, allowedOnce: false, deniedThisTask: false) == .blocked)
+        #expect(ConsentDecision.decide(blocked: true, enabled: true, alwaysAllowed: true, allowedForNow: true, deniedThisTask: false) == .blocked)
+        #expect(ConsentDecision.decide(blocked: true, enabled: false, alwaysAllowed: false, allowedForNow: false, deniedThisTask: false) == .blocked)
     }
 
-    @Test func storedAlwaysThenSessionOnceThenAsk() {
-        #expect(ConsentDecision.decide(blocked: false, enabled: true, alwaysAllowed: true, allowedOnce: false, deniedThisTask: false) == .allowed)
-        #expect(ConsentDecision.decide(blocked: false, enabled: true, alwaysAllowed: false, allowedOnce: true, deniedThisTask: false) == .allowed)
-        #expect(ConsentDecision.decide(blocked: false, enabled: true, alwaysAllowed: false, allowedOnce: false, deniedThisTask: true) == .denied)
-        #expect(ConsentDecision.decide(blocked: false, enabled: true, alwaysAllowed: false, allowedOnce: false, deniedThisTask: false) == .ask)
+    @Test func storedAlwaysThenTemporaryThenAsk() {
+        #expect(ConsentDecision.decide(blocked: false, enabled: true, alwaysAllowed: true, allowedForNow: false, deniedThisTask: false) == .allowed)
+        #expect(ConsentDecision.decide(blocked: false, enabled: true, alwaysAllowed: false, allowedForNow: true, deniedThisTask: false) == .allowed)
+        #expect(ConsentDecision.decide(blocked: false, enabled: true, alwaysAllowed: false, allowedForNow: false, deniedThisTask: true) == .denied)
+        #expect(ConsentDecision.decide(blocked: false, enabled: true, alwaysAllowed: false, allowedForNow: false, deniedThisTask: false) == .ask)
     }
 
     @Test func turnedOffAllowsUnblockedApps() {
-        #expect(ConsentDecision.decide(blocked: false, enabled: false, alwaysAllowed: false, allowedOnce: false, deniedThisTask: true) == .allowed)
+        #expect(ConsentDecision.decide(blocked: false, enabled: false, alwaysAllowed: false, allowedForNow: false, deniedThisTask: true) == .allowed)
     }
 
     @Test func keyIsBundleIDOrName() {
@@ -66,8 +66,8 @@ struct ConsentGateTests {
         #expect(ConsentStore(defaults: freshDefaults()).enabled)
     }
 
-    @Test func asksOnceAndOnlyForThisTask() async {
-        let dialog = FakeDialog(.once)
+    @Test func temporaryApprovalLastsAcrossTasksUntilItIsEnded() async {
+        let dialog = FakeDialog(.temporary)
         let gate = dialog.gate(ConsentStore(defaults: freshDefaults()))
         #expect(gate.blockReason(bundleID: mail.bundleID, name: mail.name, policy: policy) != nil)
         let first = await gate.ensure(mail, policy: policy)
@@ -76,9 +76,27 @@ struct ConsentGateTests {
         #expect(again.decision == .allowed && !again.asked)
         #expect(gate.blockReason(bundleID: mail.bundleID, name: mail.name, policy: policy) == nil)
         #expect(dialog.shown == ["邮件"])
-        // A new task asks again.
+        // A new task does not ask again; other apps still do, and nothing is stored.
         gate.beginTask()
+        #expect(gate.decision(bundleID: mail.bundleID, name: mail.name, policy: policy) == .allowed)
+        #expect(gate.decision(bundleID: notes.bundleID, name: notes.name, policy: policy) == .ask)
+        #expect(gate.store.apps.isEmpty)
+        #expect(gate.hasTemporary)
+        gate.forgetTemporary()
+        #expect(!gate.hasTemporary)
         #expect(gate.decision(bundleID: mail.bundleID, name: mail.name, policy: policy) == .ask)
+    }
+
+    @Test func temporaryApprovalEndsAfterEightHours() {
+        final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 0) }
+        let clock = Clock()
+        let gate = ConsentGate(store: ConsentStore(defaults: freshDefaults()), now: { clock.now })
+        gate.record(.temporary, for: mail)
+        clock.now += 8 * 3600 - 1
+        #expect(gate.decision(bundleID: mail.bundleID, name: mail.name, policy: policy) == .allowed)
+        clock.now += 1
+        #expect(gate.decision(bundleID: mail.bundleID, name: mail.name, policy: policy) == .ask)
+        #expect(!gate.hasTemporary)
     }
 
     @Test func alwaysIsStoredAndSurvivesNewTasks() async {
@@ -192,7 +210,7 @@ struct ConsentStoreTests {
 struct ConsentPromptTests {
     @Test func defaultButtonIsDeny() {
         #expect(ConsentPrompt.answer(for: .alertFirstButtonReturn) == .deny)
-        #expect(ConsentPrompt.answer(for: .alertSecondButtonReturn) == .once)
+        #expect(ConsentPrompt.answer(for: .alertSecondButtonReturn) == .temporary)
         #expect(ConsentPrompt.answer(for: .alertThirdButtonReturn) == .always)
         #expect(ConsentPrompt.answer(for: .abort) == .deny)
     }
@@ -200,6 +218,6 @@ struct ConsentPromptTests {
     @Test @MainActor func buttonsInOrder() {
         let alert = ConsentPrompt.alert(for: mail)
         #expect(alert.messageText == L("Allow DeepDive to operate “邮件”?", "允许 DeepDive 操作「邮件」吗？"))
-        #expect(alert.buttons.map(\.title) == [L("Don't Allow", "不允许"), L("Only This Time", "仅这一次"), L("Always Allow", "始终允许")])
+        #expect(alert.buttons.map(\.title) == [L("Don't Allow", "不允许"), L("Allow for 8 Hours", "允许 8 小时"), L("Always Allow", "始终允许")])
     }
 }

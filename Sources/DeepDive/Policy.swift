@@ -176,6 +176,10 @@ struct Policy {
                 return URL(fileURLWithPath: dir).appendingPathComponent(match)
             }
         }
+        // Finder lives outside the Applications folders. Without this the model turns to Spotlight, which asks first.
+        if ["finder.app", "访达.app"].contains(file.lowercased()) {
+            return URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+        }
         if let running = NSWorkspace.shared.runningApplications.first(where: {
             $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame
         }), let url = running.bundleURL, isInAppFolder(url) {
@@ -268,6 +272,22 @@ struct Policy {
     ]
 
     /// Labels of buttons that usually do something hard to undo.
+    /// A short search on a well-known search engine. It goes ahead without asking: whoever wrote the page that
+    /// might have asked for it cannot see the words, unlike the address of their own site. Only the exact results
+    /// page with nothing but the search words counts, because other paths and parameters can redirect elsewhere
+    /// (google.com/url, btnI). DuckDuckGo is left out: "!" and "\\" in the words redirect there.
+    static func isPlainWebSearch(_ url: URL) -> Bool {
+        let engines = ["google.com": ("/search", "q"), "bing.com": ("/search", "q"), "baidu.com": ("/s", "wd")]
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = normalizedHost(url),
+              let (path, name) = engines[host.hasPrefix("www.") ? String(host.dropFirst(4)) : host],
+              parts.percentEncodedPath == path, let items = parts.queryItems, items.count == 1, items[0].name == name,
+              let words = items[0].value?.replacingOccurrences(of: "+", with: " "), !words.isEmpty, words.count <= 120
+        else { return false }
+        // Something that looks like a secret is never searched for without asking.
+        return redact(words) == words
+    }
+
     static func looksRisky(_ label: String) -> Bool {
         let l = label.lowercased()
         return riskyWords.contains { l.contains($0) }
