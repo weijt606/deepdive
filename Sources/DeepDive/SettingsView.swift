@@ -13,20 +13,20 @@ struct Provider: Identifiable, Hashable {
     var local = false
 
     static let deepseek = Provider(
-        id: "deepseek", name: "DeepSeek 官方", baseURL: "https://api.deepseek.com", defaultModel: "deepseek-flash",
+        id: "deepseek", name: L("DeepSeek (official)", "DeepSeek 官方"), baseURL: "https://api.deepseek.com", defaultModel: "deepseek-flash",
         vision: true, keyPage: URL(string: "https://platform.deepseek.com/api_keys"))
     static let nebius = Provider(
         id: "nebius", name: "Nebius Token Factory", baseURL: "https://api.tokenfactory.nebius.com/v1",
         defaultModel: "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast", vision: true,
         keyPage: URL(string: "https://tokenfactory.nebius.com"))
     static let lmStudio = Provider(
-        id: "lmstudio", name: "LM Studio（本机）", baseURL: "http://localhost:1234/v1", defaultModel: "",
+        id: "lmstudio", name: L("LM Studio (this Mac)", "LM Studio（本机）"), baseURL: "http://localhost:1234/v1", defaultModel: "",
         vision: false, keyPage: nil, local: true)
     static let ollama = Provider(
-        id: "ollama", name: "Ollama（本机）", baseURL: "http://localhost:11434/v1", defaultModel: "",
+        id: "ollama", name: L("Ollama (this Mac)", "Ollama（本机）"), baseURL: "http://localhost:11434/v1", defaultModel: "",
         vision: false, keyPage: nil, local: true)
     static let custom = Provider(
-        id: "custom", name: "其他（兼容 OpenAI 接口）", baseURL: "", defaultModel: "", vision: false, keyPage: nil)
+        id: "custom", name: L("Other (OpenAI-compatible)", "其他（兼容 OpenAI 接口）"), baseURL: "", defaultModel: "", vision: false, keyPage: nil)
 
     static let all = [deepseek, nebius, lmStudio, ollama, custom]
 
@@ -77,10 +77,10 @@ enum ConnectionTest {
         if let e = error as? APIError { return e.plain }
         if let e = error as? URLError {
             switch e.code {
-            case .notConnectedToInternet, .networkConnectionLost: return "没有网络连接。"
-            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: return "连不上这个接口地址，请检查地址是否写对。"
-            case .timedOut: return "连接超时，请稍后再试。"
-            case .serverCertificateUntrusted, .secureConnectionFailed: return "安全连接失败（证书问题）。"
+            case .notConnectedToInternet, .networkConnectionLost: return L("No internet connection.", "没有网络连接。")
+            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: return L("Cannot connect to this API address. Check that it is correct.", "连不上这个接口地址，请检查地址是否写对。")
+            case .timedOut: return L("The connection timed out. Try again later.", "连接超时，请稍后再试。")
+            case .serverCertificateUntrusted, .secureConnectionFailed: return L("The secure connection failed (certificate problem).", "安全连接失败（证书问题）。")
             default: return e.localizedDescription
             }
         }
@@ -109,14 +109,14 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("模型与 API").font(.title2.weight(.semibold))
-                Text("DeepDive 用你自己的模型服务来理解屏幕和决定下一步。填好下面几项就能用。")
+                Text(L("Model and API", "模型与 API")).font(.title2.weight(.semibold))
+                Text(L("DeepDive uses your own model service to understand the screen and decide what to do next. Fill in the fields below to get started.", "DeepDive 用你自己的模型服务来理解屏幕和决定下一步。填好下面几项就能用。"))
                     .font(.callout).foregroundStyle(.secondary)
             }
             .padding(.bottom, 16)
 
             Form {
-                Picker("服务商", selection: $provider) {
+                Picker(L("Provider", "服务商"), selection: $provider) {
                     ForEach(Provider.all) { Text($0.name).tag($0) }
                 }
                 .onChange(of: provider) { _, new in
@@ -124,28 +124,28 @@ struct SettingsView: View {
                 }
 
                 if provider == .custom {
-                    TextField("接口地址", text: $baseURL, prompt: Text("https://example.com/v1"))
+                    TextField(L("API address", "接口地址"), text: $baseURL, prompt: Text("https://example.com/v1"))
                 } else {
-                    LabeledContent("接口地址") {
+                    LabeledContent(L("API address", "接口地址")) {
                         Text(provider.baseURL).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                 }
 
                 if provider.local {
                     LabeledContent("API key") {
-                        Text("本机模型不需要").foregroundStyle(.secondary)
+                        Text(L("Not needed for local models", "本机模型不需要")).foregroundStyle(.secondary)
                     }
                 } else {
                 VStack(alignment: .leading, spacing: 4) {
                     SecureField("API key", text: $key, prompt: Text(keyPrompt))
                     if let page = provider.keyPage {
-                        Link("还没有 key？去 \(provider.name) 创建 →", destination: page).font(.caption)
+                        Link(L("No key yet? Create one at \(provider.name) →", "还没有 key？去 \(provider.name) 创建 →"), destination: page).font(.caption)
                     }
                 }
                 }
 
                 HStack {
-                    TextField("模型", text: $modelID, prompt: Text("模型名称"))
+                    TextField(L("Model", "模型"), text: $modelID, prompt: Text(L("Model name", "模型名称")))
                     if !models.isEmpty {
                         Menu {
                             ForEach(sortedModels, id: \.self) { id in
@@ -156,12 +156,12 @@ struct SettingsView: View {
                         }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
-                        .help("从这个服务商的模型列表里选")
+                        .help(L("Choose from this provider's models", "从这个服务商的模型列表里选"))
                     }
                 }
 
-                Toggle("允许截图（模型能看图时）", isOn: $vision)
-                    .help("开启后，文字信息不够时模型可以截取当前窗口来看。还需要在系统设置里允许“屏幕录制”。")
+                Toggle(L("Allow screenshots (if the model can read images)", "允许截图（模型能看图时）"), isOn: $vision)
+                    .help(L("When on, the model can capture the current window if the text on screen is not enough. This also needs Screen Recording permission in System Settings.", "开启后，文字信息不够时模型可以截取当前窗口来看。还需要在系统设置里允许“屏幕录制”。"))
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
@@ -175,12 +175,12 @@ struct SettingsView: View {
                 Button {
                     test()
                 } label: {
-                    if testing { ProgressView().controlSize(.small) } else { Text("测试连接") }
+                    if testing { ProgressView().controlSize(.small) } else { Text(L("Test Connection", "测试连接")) }
                 }
                 .disabled(testing || draft == nil)
                 Spacer()
-                Button(current == nil ? "稍后再说" : "取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") { save() }
+                Button(current == nil ? L("Later", "稍后再说") : L("Cancel", "取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Save", "保存")) { save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(draft == nil || model.running)
             }
@@ -188,7 +188,7 @@ struct SettingsView: View {
                 Text(note).font(.caption).foregroundStyle(.secondary).padding(.top, 10)
             }
             if model.apiSource == .app {
-                Button("删除保存的 key 和设置", role: .destructive) {
+                Button(L("Delete Saved Key and Settings", "删除保存的 key 和设置"), role: .destructive) {
                     model.clearAPISettings()
                     key = ""
                     fill()
@@ -207,8 +207,8 @@ struct SettingsView: View {
     // MARK: - State
 
     private var keyPrompt: String {
-        if let k = reusableKey, k.count > 8 { return "已保存（…\(k.suffix(4))），留空则不修改" }
-        return "粘贴你的 API key"
+        if let k = reusableKey, k.count > 8 { return L("Saved (…\(k.suffix(4))); leave empty to keep it", "已保存（…\(k.suffix(4))），留空则不修改") }
+        return L("Paste your API key", "粘贴你的 API key")
     }
 
     /// The key in use may be kept only for the same address: a key is never sent to another provider.
@@ -248,9 +248,9 @@ struct SettingsView: View {
 
     private var sourceNote: String? {
         switch model.apiSource {
-        case .environment: "提示：当前用的是环境变量里的设置，它们优先于这里保存的设置。"
-        case .file: "当前用的是配置文件 ~/.config/deepdive/config 里的设置。在这里保存后，改用这里的设置，key 存进钥匙串；之后可以把配置文件里的 key 删掉。"
-        case .app, nil: "API key 保存在 macOS 钥匙串里，只发给上面这个接口地址。"
+        case .environment: L("Note: settings from environment variables are in use. They take priority over what you save here.", "提示：当前用的是环境变量里的设置，它们优先于这里保存的设置。")
+        case .file: L("Settings from the config file ~/.config/deepdive/config are in use. Once you save here, these settings are used instead and the key goes into the Keychain; you can then delete the key from the config file.", "当前用的是配置文件 ~/.config/deepdive/config 里的设置。在这里保存后，改用这里的设置，key 存进钥匙串；之后可以把配置文件里的 key 删掉。")
+        case .app, nil: L("The API key is kept in the macOS Keychain and sent only to the API address above.", "API key 保存在 macOS 钥匙串里，只发给上面这个接口地址。")
         }
     }
 
@@ -258,15 +258,15 @@ struct SettingsView: View {
         if let saveError {
             Label(saveError, systemImage: "xmark.octagon.fill").foregroundStyle(.red).font(.callout)
         } else if !effectiveBaseURL.isEmpty, !LLMConfig.isAllowedBaseURL(effectiveBaseURL) {
-            Label("接口地址要以 https:// 开头（本机模型可以用 http://localhost）", systemImage: "exclamationmark.triangle.fill")
+            Label(L("The API address must start with https:// (local models can use http://localhost)", "接口地址要以 https:// 开头（本机模型可以用 http://localhost）"), systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange).font(.callout)
         } else {
             switch result {
             case .ok(let list):
-                Label(list.isEmpty ? "连接成功" : "连接成功，这个模型可以用", systemImage: "checkmark.circle.fill")
+                Label(list.isEmpty ? L("Connected", "连接成功") : L("Connected, this model is available", "连接成功，这个模型可以用"), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green).font(.callout)
             case .unknownModel:
-                Label("key 可以用，但这个服务商没有叫“\(modelID)”的模型。点模型右边的按钮从列表里选一个。",
+                Label(L("The key works, but this provider has no model called “\(modelID)”. Use the button next to the model to choose one from the list.", "key 可以用，但这个服务商没有叫“\(modelID)”的模型。点模型右边的按钮从列表里选一个。"),
                       systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange).font(.callout)
             case .failed(let why):
@@ -325,10 +325,10 @@ struct SettingsView: View {
                 guard provider == local else { return }
                 models = found
                 if modelID.isEmpty, let first = found.first { modelID = first }
-                if found.isEmpty { result = .failed("\(local.name) 里还没有加载模型。先在里面下载并加载一个支持工具调用的模型。") }
+                if found.isEmpty { result = .failed(L("No model is loaded in \(local.name). Download and load one that supports tool calling first.", "\(local.name) 里还没有加载模型。先在里面下载并加载一个支持工具调用的模型。")) }
             } catch {
                 guard provider == local else { return }
-                result = .failed("连不上 \(local.name)：请先打开它并启动本机服务（地址 \(local.baseURL)）。")
+                result = .failed(L("Cannot connect to \(local.name): open it and start its local server first (address \(local.baseURL)).", "连不上 \(local.name)：请先打开它并启动本机服务（地址 \(local.baseURL)）。"))
             }
         }
     }

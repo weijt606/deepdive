@@ -15,11 +15,11 @@ enum HistoryResult: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .done: "完成"
-        case .failed: "出错"
-        case .stopped: "已停止"
-        case .outOfSteps: "步数用完"
-        case .interrupted: "被新指令打断"
+        case .done: L("Done", "完成")
+        case .failed: L("Failed", "出错")
+        case .stopped: L("Stopped", "已停止")
+        case .outOfSteps: L("Out of steps", "步数用完")
+        case .interrupted: L("Interrupted by a new task", "被新指令打断")
         }
     }
 

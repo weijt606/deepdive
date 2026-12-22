@@ -95,8 +95,8 @@ struct VoiceSettings: Equatable {
 
     var talkKeyName: String {
         switch talkKey {
-        case .rightOption: "右 Option"
-        case .rightCommand: "右 Command"
+        case .rightOption: L("Right Option", "右 Option")
+        case .rightCommand: L("Right Command", "右 Command")
         case .off: ""
         }
     }
@@ -180,20 +180,20 @@ final class SpeechInput {
         var errorDescription: String? {
             switch self {
             case .unsupported(let lang):
-                "系统不支持 \(lang) 的语音识别。可以在配置文件里用 DEEPDIVE_VOICE_LANG 换一种语言，例如 zh-CN 或 en-US。"
+                L("macOS has no speech recognition for \(lang). Set another language with DEEPDIVE_VOICE_LANG in the config file, for example zh-CN or en-US.", "系统不支持 \(lang) 的语音识别。可以在配置文件里用 DEEPDIVE_VOICE_LANG 换一种语言，例如 zh-CN 或 en-US。")
             case .noOnDeviceModel(let lang):
-                "这台 Mac 还没有 \(lang) 的离线语音识别模型。请在 系统设置 → 键盘 → 听写 里打开听写并选择这个语言，等模型下载完再试。DeepDive 只用本机识别，不会把录音发到网上。"
+                L("This Mac has no on-device speech model for \(lang) yet. Turn on Dictation in System Settings → Keyboard → Dictation, choose this language, wait for the model to download and try again. DeepDive only uses on-device recognition and never sends recordings over the network.", "这台 Mac 还没有 \(lang) 的离线语音识别模型。请在 系统设置 → 键盘 → 听写 里打开听写并选择这个语言，等模型下载完再试。DeepDive 只用本机识别，不会把录音发到网上。")
             case .noMicrophone:
-                "没有找到可用的麦克风。"
+                L("No usable microphone was found.", "没有找到可用的麦克风。")
             }
         }
 
         /// A short version for the status bar.
         var short: String {
             switch self {
-            case .unsupported(let lang): "系统不支持 \(VoiceSettings.languageName(lang)) 语音识别"
-            case .noOnDeviceModel(let lang): "还没有\(VoiceSettings.languageName(lang))离线识别模型"
-            case .noMicrophone: "没有找到麦克风"
+            case .unsupported(let lang): L("No speech recognition for \(VoiceSettings.languageName(lang))", "系统不支持 \(VoiceSettings.languageName(lang)) 语音识别")
+            case .noOnDeviceModel(let lang): L("No on-device speech model for \(VoiceSettings.languageName(lang)) yet", "还没有\(VoiceSettings.languageName(lang))离线识别模型")
+            case .noMicrophone: L("No microphone found", "没有找到麦克风")
             }
         }
     }
@@ -219,20 +219,23 @@ final class SpeechInput {
         return recognizer.supportsOnDeviceRecognition ? .ready : .noOnDeviceModel
     }
 
+    nonisolated static let noMicrophoneAccess = L("No microphone permission. Allow DeepDive in System Settings → Privacy & Security → Microphone.",
+                                                  "没有麦克风权限。请在 系统设置 → 隐私与安全性 → 麦克风 里允许 DeepDive。")
+
     nonisolated static func authorize() async -> String? {
         var speech = SFSpeechRecognizer.authorizationStatus()
         if speech == .notDetermined {
             speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
         }
         guard speech == .authorized else {
-            return "没有语音识别权限。请在 系统设置 → 隐私与安全性 → 语音识别 里允许 DeepDive。"
+            return L("No speech recognition permission. Allow DeepDive in System Settings → Privacy & Security → Speech Recognition.", "没有语音识别权限。请在 系统设置 → 隐私与安全性 → 语音识别 里允许 DeepDive。")
         }
         var mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             mic = await AVCaptureDevice.requestAccess(for: .audio)
         }
         guard mic else {
-            return "没有麦克风权限。请在 系统设置 → 隐私与安全性 → 麦克风 里允许 DeepDive。"
+            return noMicrophoneAccess
         }
         return nil
     }

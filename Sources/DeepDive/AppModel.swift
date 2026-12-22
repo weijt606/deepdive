@@ -47,12 +47,12 @@ enum LogPrivacy {
     static func forFile(_ kind: LogKind, _ text: String) -> String? {
         switch kind {
         case .dim: return nil
-        case .info: return "（模型向你提了一个问题，内容不写入日志）"
-        case .success: return "完成（总结不写入日志）"
+        case .info: return L("(The model asked you a question; its text is not logged)", "（模型向你提了一个问题，内容不写入日志）")
+        case .success: return L("Done (the summary is not logged)", "完成（总结不写入日志）")
         default: break
         }
         var s = text
-        if let r = s.range(of: "\n接口原文") { s = String(s[..<r.lowerBound]) }
+        if let r = s.range(of: APIError.rawReplyMark) { s = String(s[..<r.lowerBound]) }
         s = hideTyped(s)
         return Policy.redact(s)
     }
@@ -61,7 +61,7 @@ enum LogPrivacy {
         var out = "", inside = false, count = 0
         for ch in text {
             if ch == marker {
-                if inside { out += "（\(count) 个字符）" }
+                if inside { out += L("(\(count) characters)", "（\(count) 个字符）") }
                 inside.toggle()
                 count = 0
             } else if inside {
@@ -70,7 +70,7 @@ enum LogPrivacy {
                 out.append(ch)
             }
         }
-        if inside { out += "（\(count) 个字符）" }
+        if inside { out += L("(\(count) characters)", "（\(count) 个字符）") }
         return out
     }
 }
@@ -97,7 +97,7 @@ final class AppModel: ObservableObject, AgentHost {
     }
 
     let voice: VoiceSettings
-    @Published private(set) var modelName = "未设置"
+    @Published private(set) var modelName = L("Not set", "未设置")
     @Published private(set) var apiConfig: LLMConfig?
     @Published private(set) var apiSource: LLMConfig.Source?
     @Published var showSettings = false
@@ -197,7 +197,7 @@ final class AppModel: ObservableObject, AgentHost {
                 // Stop means stop: drop any instruction queued behind the cancelled task.
                 self?.pendingInterrupt = nil
                 self?.stoppedForVoice = false
-                self?.addLog(.warn, "收到停止指令，正在停止…")
+                self?.addLog(.warn, L("Stop requested, stopping…", "收到停止指令，正在停止…"))
             }
         }
         Stopper.shared.onTalk = { [weak self] event in
@@ -234,7 +234,7 @@ final class AppModel: ObservableObject, AgentHost {
         if items != setup { setup = items }
         if trusted, !hotkeyInstalled {
             hotkeyInstalled = Stopper.shared.installHotkey(talkKey: voice.talkKey)
-            if !hotkeyInstalled { addLog(.warn, "全局快捷键没装上：请用窗口里的按钮说话和停止。") }
+            if !hotkeyInstalled { addLog(.warn, L("The global hotkeys could not be installed. Use the buttons in the window to talk and stop.", "全局快捷键没装上：请用窗口里的按钮说话和停止。")) }
         }
         // Keep checking while something is missing, so the checklist updates as soon as the user grants it.
         let missing = items.contains { $0.required && !$0.ok }
@@ -254,7 +254,7 @@ final class AppModel: ObservableObject, AgentHost {
         let config = LLMConfig.load()
         apiConfig = config
         apiSource = LLMConfig.source()
-        modelName = config.map { $0.model.split(separator: "/").last.map(String.init) ?? $0.model } ?? "未设置"
+        modelName = config.map { $0.model.split(separator: "/").last.map(String.init) ?? $0.model } ?? L("Not set", "未设置")
         vision = config?.vision ?? false
         agent = config.map { Agent(client: LLMClient(config: $0), policy: Policy.load(), host: self) }
         agent?.consent = consentGate
@@ -263,12 +263,12 @@ final class AppModel: ObservableObject, AgentHost {
     /// Saves the settings panel: the key goes to the Keychain, the rest to the app's preferences.
     /// Returns an error message, or nil on success. Takes effect right away (the conversation starts over).
     func saveAPISettings(_ config: LLMConfig) -> String? {
-        guard !running else { return "任务执行中，等它结束再保存。" }
-        guard Keychain.setAPIKey(config.apiKey) else { return "没能把 key 存进钥匙串，请重试。" }
+        guard !running else { return L("A task is running. Save when it has finished.", "任务执行中，等它结束再保存。") }
+        guard Keychain.setAPIKey(config.apiKey) else { return L("The key could not be saved to the Keychain. Please try again.", "没能把 key 存进钥匙串，请重试。") }
         SavedAPISettings(baseURL: config.baseURL.absoluteString, model: config.model, vision: config.vision).save()
         loadAPI()
         refreshSetup()
-        addLog(.dim, "已切换到 \(modelName)。")
+        addLog(.dim, L("Switched to \(modelName).", "已切换到 \(modelName)。"))
         return nil
     }
 
@@ -278,7 +278,7 @@ final class AppModel: ObservableObject, AgentHost {
         SavedAPISettings.remove()
         loadAPI()
         refreshSetup()
-        addLog(.dim, "已删除 App 里保存的 API key 和模型设置。")
+        addLog(.dim, L("The API key and model settings saved in the app were deleted.", "已删除 App 里保存的 API key 和模型设置。"))
     }
 
     func fix(_ kind: SetupItem.Kind) {
@@ -332,16 +332,16 @@ final class AppModel: ObservableObject, AgentHost {
 
     /// Runs a task. If one is already running, it is cancelled and the new instruction continues the conversation.
     private func start(_ text: String, viaVoice: Bool, interrupting: Bool = false) {
-        guard let agent else { return flash(.failed("还没有配置 API key"), seconds: 4) }
+        guard let agent else { return flash(.failed(L("No API key set up yet", "还没有配置 API key")), seconds: 4) }
         guard !benchmarking else {
-            addLog(.warn, "基准测试正在运行，按 ⌃⌥Esc 停止后再输入任务。")
-            return flash(.failed("基准测试正在运行"), seconds: 3)
+            addLog(.warn, L("The benchmark is running. Press ⌃⌥Esc to stop it before you enter a task.", "基准测试正在运行，按 ⌃⌥Esc 停止后再输入任务。"))
+            return flash(.failed(L("The benchmark is running", "基准测试正在运行")), seconds: 3)
         }
         let interrupting = interrupting || stoppedForVoice
         stoppedForVoice = false
         guard trusted else {
-            addLog(.error, "还没有辅助功能权限：请先在上方的设置检查里允许。")
-            return flash(.failed("还没有辅助功能权限"), seconds: 4)
+            addLog(.error, L("No Accessibility permission yet: allow it in the setup list above first.", "还没有辅助功能权限：请先在上方的设置检查里允许。"))
+            return flash(.failed(L("No Accessibility permission yet", "还没有辅助功能权限")), seconds: 4)
         }
         if running {
             if let earlier = pendingInterrupt {
@@ -350,7 +350,7 @@ final class AppModel: ObservableObject, AgentHost {
             } else {
                 pendingInterrupt = (text, viaVoice)
             }
-            addLog(.warn, "打断当前任务，改做新指令…")
+            addLog(.warn, L("Interrupting the current task for the new one…", "打断当前任务，改做新指令…"))
             current?.cancel()
             return
         }
@@ -389,10 +389,10 @@ final class AppModel: ObservableObject, AgentHost {
             guard self.phase == .idle else { return }
             if self.speakingTask { self.speaker.say(Self.phrase(for: outcome)) }
             switch outcome {
-            case .finished: self.flash(.done(Self.oneLine(self.lastSuccess ?? "完成")), seconds: 5)
-            case .stopped: self.flash(.hint("已停止"), seconds: 2)
-            case .failed: self.flash(.failed(Self.oneLine(self.lastError ?? "出错了，请看 DeepDive 窗口")), seconds: 6)
-            case .outOfSteps: self.flash(.failed("步数用完了，先停在这里"), seconds: 5)
+            case .finished: self.flash(.done(Self.oneLine(self.lastSuccess ?? L("Done", "完成"))), seconds: 5)
+            case .stopped: self.flash(.hint(L("Stopped", "已停止")), seconds: 2)
+            case .failed: self.flash(.failed(Self.oneLine(self.lastError ?? L("Something went wrong, see the DeepDive window", "出错了，请看 DeepDive 窗口"))), seconds: 6)
+            case .outOfSteps: self.flash(.failed(L("Out of steps, stopping here", "步数用完了，先停在这里")), seconds: 5)
             }
         }
     }
@@ -436,8 +436,8 @@ final class AppModel: ObservableObject, AgentHost {
     /// can start it. The stop hotkey cancels the whole run.
     func runBenchmark() {
         guard !running else { return }
-        guard let config = apiConfig else { return flash(.failed("还没有配置 API key"), seconds: 4) }
-        guard trusted else { return flash(.failed("还没有辅助功能权限"), seconds: 4) }
+        guard let config = apiConfig else { return flash(.failed(L("No API key set up yet", "还没有配置 API key")), seconds: 4) }
+        guard trusted else { return flash(.failed(L("No Accessibility permission yet", "还没有辅助功能权限")), seconds: 4) }
         let policy = Policy.load()
         guard let plan = BenchmarkRunner.chooseAndConfirm(policy: policy) else { return }
         running = true
@@ -445,7 +445,7 @@ final class AppModel: ObservableObject, AgentHost {
         speakingTask = false
         pendingInterrupt = nil
         stoppedForVoice = false
-        FileLog.write(.user, "（基准测试：\(plan.suite.tasks.count) 个任务）")
+        FileLog.write(.user, L("(Benchmark: \(plan.suite.tasks.count) tasks)", "（基准测试：\(plan.suite.tasks.count) 个任务）"))
         let runner = BenchmarkRunner(plan: plan, config: config, policy: policy, model: self)
         let task = Task { await runner.run() }
         Stopper.shared.track(task)
@@ -499,9 +499,9 @@ final class AppModel: ObservableObject, AgentHost {
 
     /// Debug: shows what the model would see for the frontmost window (with the blocklist applied).
     func dumpScreen() {
-        guard trusted else { return addLog(.error, "还没有辅助功能权限。") }
-        addLog(.dim, "3 秒后读取最前方的窗口，请切换到目标应用…")
-        flash(.hint("3 秒后读取最前方的窗口，请切换到目标应用"), seconds: 3)
+        guard trusted else { return addLog(.error, L("No Accessibility permission yet.", "还没有辅助功能权限。")) }
+        addLog(.dim, L("Reading the frontmost window in 3 seconds. Switch to the app you want…", "3 秒后读取最前方的窗口，请切换到目标应用…"))
+        flash(.hint(L("Reading the frontmost window in 3 seconds. Switch to the app you want", "3 秒后读取最前方的窗口，请切换到目标应用")), seconds: 3)
         handOffFocus()
         Task.detached {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -511,7 +511,7 @@ final class AppModel: ObservableObject, AgentHost {
             await MainActor.run {
                 // Shown in the window only; screen content never goes to the log file.
                 self.entries.append(LogEntry(kind: .info, text: snap.text))
-                self.addLog(.dim, "读取用时 \(ms)ms，\(snap.text.count) 字符；这段内容不写入日志文件")
+                self.addLog(.dim, L("Read in \(ms) ms, \(snap.text.count) characters; this text is not written to the log file", "读取用时 \(ms)ms，\(snap.text.count) 字符；这段内容不写入日志文件"))
             }
         }
     }
@@ -544,7 +544,7 @@ final class AppModel: ObservableObject, AgentHost {
         case .cancel: endListening(send: false)
         case .tap:
             endListening(send: false)
-            if voice.enabled, !running { flash(.hint("按住\(voice.talkKeyName) 不放，说完再松开"), seconds: 2.5) }
+            if voice.enabled, !running { flash(.hint(L("Hold \(voice.talkKeyName) while you speak, then release", "按住\(voice.talkKeyName) 不放，说完再松开")), seconds: 2.5) }
         }
     }
 
@@ -558,7 +558,7 @@ final class AppModel: ObservableObject, AgentHost {
     private func beginListening(confirmHold: Bool = false) {
         guard voice.enabled, phase == .idle, !confirmingByVoice else { return }
         guard canRun else {
-            if !confirmHold { flash(.failed(agent == nil ? "还没有配置 API key" : "还没有辅助功能权限"), seconds: 3) }
+            if !confirmHold { flash(.failed(agent == nil ? L("No API key set up yet", "还没有配置 API key") : L("No Accessibility permission yet", "还没有辅助功能权限")), seconds: 3) }
             return
         }
         phase = .starting
@@ -575,7 +575,7 @@ final class AppModel: ObservableObject, AgentHost {
                 phase = .idle
                 refreshSetup()
                 addLog(.error, problem)
-                flash(.failed(problem.hasPrefix("没有麦克风") ? "没有麦克风权限" : "没有语音识别权限"), seconds: 5)
+                flash(.failed(problem == SpeechInput.noMicrophoneAccess ? L("No microphone permission", "没有麦克风权限") : L("No speech recognition permission", "没有语音识别权限")), seconds: 5)
                 return
             }
             // Released (or pressed again) while permissions were being checked.
@@ -609,7 +609,7 @@ final class AppModel: ObservableObject, AgentHost {
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard phase == .listening, listenID == id, running, let current else { return }
             stoppedForVoice = true
-            addLog(.warn, "你在说话，先停下当前任务…")
+            addLog(.warn, L("You are speaking; stopping the current task…", "你在说话，先停下当前任务…"))
             current.cancel()
         }
     }
@@ -641,7 +641,7 @@ final class AppModel: ObservableObject, AgentHost {
             stoppedForVoice = false
             speech.cancel()
             phase = .idle
-            flash(.hint("已取消"), seconds: 1.2)
+            flash(.hint(L("Cancelled", "已取消")), seconds: 1.2)
             return
         }
         if case .listening(let heard) = hud { show(.recognizing(heard)) } else { show(.recognizing("")) }
@@ -650,8 +650,8 @@ final class AppModel: ObservableObject, AgentHost {
             phase = .idle
             guard !text.isEmpty else {
                 stoppedForVoice = false
-                addLog(.dim, "没听清，请再说一次。")
-                flash(.hint("没听清，请再说一次"), seconds: 2.5)
+                addLog(.dim, L("Didn't catch that. Please say it again.", "没听清，请再说一次。"))
+                flash(.hint(L("Didn't catch that, please say it again", "没听清，请再说一次")), seconds: 2.5)
                 if voice.speak != .off { speaker.say(.notHeard) }
                 return
             }
@@ -700,16 +700,16 @@ final class AppModel: ObservableObject, AgentHost {
         let byVoice = voice.confirmByVoice && speakingTask && phase == .idle
             && SpeechInput.availability(language) == .ready
         if speakingTask && !byVoice { speaker.say(.needConfirm) }
-        show(.waiting("需要你确认：\(Self.oneLine(what, limit: 60))"))
+        show(.waiting(L("Please confirm: \(Self.oneLine(what, limit: 60))", "需要你确认：\(Self.oneLine(what, limit: 60))")))
         let previous = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "DeepDive 需要你确认"
-        alert.informativeText = "即将执行：\(what)"
-            + (byVoice ? "\n\n也可以直接说“确认”或“yes”。不说话、没听清或说别的，都会取消。" : "")
-        alert.addButton(withTitle: "取消")  // default (Return) is the safe choice
-        alert.addButton(withTitle: "执行")
+        alert.messageText = L("DeepDive needs your confirmation", "DeepDive 需要你确认")
+        alert.informativeText = L("About to do this: \(what)", "即将执行：\(what)")
+            + (byVoice ? L("\n\nYou can also just say “yes” or “确认”. Silence, an unclear answer or anything else cancels.", "\n\n也可以直接说“确认”或“yes”。不说话、没听清或说别的，都会取消。") : "")
+        alert.addButton(withTitle: L("Cancel", "取消"))  // default (Return) is the safe choice
+        alert.addButton(withTitle: L("Go Ahead", "执行"))
         // The dialog stays the source of truth: a voice answer only presses one of its buttons.
         let listener = byVoice ? listenForConfirmation() : nil
         let response = await runAlert(alert, onCancel: .alertFirstButtonReturn)
@@ -721,7 +721,7 @@ final class AppModel: ObservableObject, AgentHost {
             level = 0
         }
         let approved = response == .alertSecondButtonReturn
-        addLog(approved ? .dim : .warn, approved ? "已确认：\(what)" : "已取消：\(what)")
+        addLog(approved ? .dim : .warn, approved ? L("Confirmed: \(what)", "已确认：\(what)") : L("Cancelled: \(what)", "已取消：\(what)"))
         show(.thinking)
         restore(previous)
         return approved
@@ -754,7 +754,7 @@ final class AppModel: ObservableObject, AgentHost {
     }
 
     /// Speaks the fixed prompt, listens for at most five seconds and then answers the open dialog:
-    /// "执行" only for a clear "确认" / "yes", "取消" for everything else, silence included.
+    /// "Go Ahead" only for a clear "确认" / "yes", "Cancel" for everything else, silence included.
     /// The user can still click a button at any time; the first answer wins.
     private func listenForConfirmation() -> Task<Void, Never> {
         // From the prompt on, the talk key must not start a second recording.
@@ -770,13 +770,13 @@ final class AppModel: ObservableObject, AgentHost {
                     onPartial: { text in
                         heard = text
                         lastChange = Date()
-                        self.show(.waiting("正在听：\(Self.oneLine(text, limit: 40))"))
+                        self.show(.waiting(L("Listening: \(Self.oneLine(text, limit: 40))", "正在听：\(Self.oneLine(text, limit: 40))")))
                     },
                     onLevel: { self.level = $0 })
             } catch {
                 return
             }
-            show(.waiting("请说“确认”执行，或点对话框里的按钮"))
+            show(.waiting(L("Say “yes” to go ahead, or use the buttons in the dialog", "请说“确认”执行，或点对话框里的按钮")))
             let started = Date()
             // Stop after five seconds, or once the answer has been quiet for a moment.
             while !Task.isCancelled, Date().timeIntervalSince(started) < 5,
@@ -790,7 +790,7 @@ final class AppModel: ObservableObject, AgentHost {
             // The dialog may have been answered by a click while recognition finished.
             guard !Task.isCancelled else { return }
             let approved = VoiceSettings.isVoiceApproval(text)
-            addLog(.dim, text.isEmpty ? "语音确认：没听到回答，按取消处理" : "语音确认：听到“\(text)”，\(approved ? "执行" : "按取消处理")")
+            addLog(.dim, text.isEmpty ? L("Voice confirmation: no answer heard, treated as cancel", "语音确认：没听到回答，按取消处理") : L("Voice confirmation: heard “\(text)”, \(approved ? "going ahead" : "treated as cancel")", "语音确认：听到“\(text)”，\(approved ? "执行" : "按取消处理")"))
             pressedAlertButton = approved ? .alertSecondButtonReturn : .alertFirstButtonReturn
         }
     }
@@ -799,15 +799,15 @@ final class AppModel: ObservableObject, AgentHost {
     /// granted by voice. Returns nil if the task was stopped while the dialog was open.
     func askConsent(_ request: ConsentRequest) async -> ConsentAnswer? {
         if speakingTask { speaker.say(.needConfirm) }
-        show(.waiting("要操作「\(Self.oneLine(request.name, limit: 30))」，需要你允许"))
+        show(.waiting(L("Your permission is needed to operate “\(Self.oneLine(request.name, limit: 30))”", "要操作「\(Self.oneLine(request.name, limit: 30))」，需要你允许")))
         let previous = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps: true)
         let response = await runAlert(ConsentPrompt.alert(for: request), onCancel: .alertFirstButtonReturn)
         let answer: ConsentAnswer? = Task.isCancelled ? nil : ConsentPrompt.answer(for: response)
         switch answer {
-        case .always: addLog(.dim, "已始终允许操作「\(request.name)」（可以在隐私与安全设置里撤销）")
-        case .once: addLog(.dim, "这次任务允许操作「\(request.name)」")
-        case .deny: addLog(.warn, "你没有允许操作「\(request.name)」")
+        case .always: addLog(.dim, L("“\(request.name)” is now always allowed (you can revoke this in Privacy & Safety)", "已始终允许操作「\(request.name)」（可以在隐私与安全设置里撤销）"))
+        case .once: addLog(.dim, L("“\(request.name)” is allowed for this task", "这次任务允许操作「\(request.name)」"))
+        case .deny: addLog(.warn, L("You did not allow “\(request.name)”", "你没有允许操作「\(request.name)」"))
         case nil: break
         }
         show(.thinking)
@@ -817,16 +817,16 @@ final class AppModel: ObservableObject, AgentHost {
 
     func ask(_ question: String) async -> String? {
         if speakingTask { speaker.say(.question) }
-        show(.waiting("DeepDive 有个问题要问你"))
+        show(.waiting(L("DeepDive has a question for you", "DeepDive 有个问题要问你")))
         let previous = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "DeepDive 想问你"
-        alert.informativeText = question + "\n\n⚠️ 这个问题是模型写的，你的回答会发给模型服务商。不要在这里输入密码、验证码或其他机密信息。"
+        alert.messageText = L("DeepDive has a question", "DeepDive 想问你")
+        alert.informativeText = question + L("\n\n⚠️ The model wrote this question, and your answer is sent to the model provider. Do not enter passwords, verification codes or other confidential information here.", "\n\n⚠️ 这个问题是模型写的，你的回答会发给模型服务商。不要在这里输入密码、验证码或其他机密信息。")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
         alert.accessoryView = field
-        alert.addButton(withTitle: "回答")
-        alert.addButton(withTitle: "跳过")
+        alert.addButton(withTitle: L("Answer", "回答"))
+        alert.addButton(withTitle: L("Skip", "跳过"))
         alert.window.initialFirstResponder = field
         let answered = await runAlert(alert, onCancel: .alertSecondButtonReturn) == .alertFirstButtonReturn
         show(.thinking)

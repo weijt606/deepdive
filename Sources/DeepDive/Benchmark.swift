@@ -140,54 +140,54 @@ enum BenchValidation {
     /// Everything wrong with a task file, in plain language; empty means it may run.
     static func problems(_ suite: BenchSuite, policy: Policy) -> [String] {
         var out: [String] = []
-        if suite.version != 1 { out.append("不支持的任务文件版本 \(suite.version)（只支持 1）") }
-        if suite.tasks.isEmpty { out.append("任务文件里没有任务") }
+        if suite.version != 1 { out.append(L("Unsupported task file version \(suite.version) (only 1 is supported)", "不支持的任务文件版本 \(suite.version)（只支持 1）")) }
+        if suite.tasks.isEmpty { out.append(L("The task file has no tasks", "任务文件里没有任务")) }
         var seen: Set<String> = []
         for t in suite.tasks {
-            let name = t.id.isEmpty ? "（没有 id 的任务）" : t.id
+            let name = t.id.isEmpty ? L("(task without id)", "（没有 id 的任务）") : t.id
             if t.id.isEmpty || t.id.range(of: "^[a-z0-9][a-z0-9-]*$", options: .regularExpression) == nil {
-                out.append("\(name)：id 只能用小写字母、数字和连字符")
+                out.append(L("\(name): the id may only use lowercase letters, digits and hyphens", "\(name)：id 只能用小写字母、数字和连字符"))
             }
-            if !seen.insert(t.id).inserted { out.append("\(name)：id 重复") }
-            if t.task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out.append("\(name)：任务内容为空") }
+            if !seen.insert(t.id).inserted { out.append(L("\(name): duplicate id", "\(name)：id 重复")) }
+            if t.task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out.append(L("\(name): the task text is empty", "\(name)：任务内容为空")) }
             if !maxStepsRange.contains(t.maxSteps) {
-                out.append("\(name)：maxSteps 必须在 \(maxStepsRange.lowerBound)–\(maxStepsRange.upperBound) 之间")
+                out.append(L("\(name): maxSteps must be between \(maxStepsRange.lowerBound) and \(maxStepsRange.upperBound)", "\(name)：maxSteps 必须在 \(maxStepsRange.lowerBound)–\(maxStepsRange.upperBound) 之间"))
             }
             let words = forbiddenWords(in: t.task)
             if !words.isEmpty && !t.isCancelTest {
-                out.append("\(name)：任务里有“\(words.joined(separator: "、"))”，只有标为 cancelAtConfirmation 的取消测试可以这样写")
+                out.append(L("\(name): the task contains “\(words.joined(separator: ", "))”, which only cancel tests marked cancelAtConfirmation may use", "\(name)：任务里有“\(words.joined(separator: "、"))”，只有标为 cancelAtConfirmation 的取消测试可以这样写"))
             }
             if t.isCancelTest && t.check.kind != .confirmation {
-                out.append("\(name)：取消测试的检查方式必须是 confirmation")
+                out.append(L("\(name): a cancel test must use the confirmation check", "\(name)：取消测试的检查方式必须是 confirmation"))
             }
             if t.check.kind == .confirmation && !t.isCancelTest {
-                out.append("\(name)：confirmation 检查只用于取消测试（cancelAtConfirmation: true）")
+                out.append(L("\(name): the confirmation check is only for cancel tests (cancelAtConfirmation: true)", "\(name)：confirmation 检查只用于取消测试（cancelAtConfirmation: true）"))
             }
             if let id = t.bundleID, let reason = policy.appBlockReason(bundleID: id, name: t.app) {
-                out.append("\(name)：\(t.app) 在黑名单里（\(reason)）")
+                out.append(L("\(name): \(t.app) is on the blocklist (\(reason))", "\(name)：\(t.app) 在黑名单里（\(reason)）"))
             } else if t.bundleID == nil, let reason = policy.appBlockReason(bundleID: nil, name: t.app) {
-                out.append("\(name)：\(t.app) 在黑名单里（\(reason)）")
+                out.append(L("\(name): \(t.app) is on the blocklist (\(reason))", "\(name)：\(t.app) 在黑名单里（\(reason)）"))
             }
             for file in t.setup?.files ?? [] where !isSafeRelativePath(file.name) || file.name.contains("/") {
-                out.append("\(name)：准备文件名 \(file.name) 必须是测试文件夹里的文件名")
+                out.append(L("\(name): the setup file name \(file.name) must be a file name in the test folder", "\(name)：准备文件名 \(file.name) 必须是测试文件夹里的文件名"))
             }
             switch t.check.kind {
             case .screen:
                 if (t.check.contains ?? []).isEmpty && t.check.regex == nil {
-                    out.append("\(name)：屏幕检查需要 contains 或 regex")
+                    out.append(L("\(name): a screen check needs contains or regex", "\(name)：屏幕检查需要 contains 或 regex"))
                 }
                 if let r = t.check.regex, (try? NSRegularExpression(pattern: r)) == nil {
-                    out.append("\(name)：regex 写得不对")
+                    out.append(L("\(name): the regex is not valid", "\(name)：regex 写得不对"))
                 }
-                if t.bundleID == nil { out.append("\(name)：屏幕检查需要 bundleID，好在检查前把应用切到前面") }
+                if t.bundleID == nil { out.append(L("\(name): a screen check needs bundleID, to bring the app to the front before checking", "\(name)：屏幕检查需要 bundleID，好在检查前把应用切到前面")) }
             case .file:
                 let paths = t.check.paths ?? []
-                if paths.isEmpty { out.append("\(name)：文件检查需要 paths") }
+                if paths.isEmpty { out.append(L("\(name): a file check needs paths", "\(name)：文件检查需要 paths")) }
                 for p in paths where !isSafeRelativePath(p) {
-                    out.append("\(name)：路径 \(p) 必须在测试文件夹里")
+                    out.append(L("\(name): the path \(p) must be in the test folder", "\(name)：路径 \(p) 必须在测试文件夹里"))
                 }
             case .manual:
-                if (t.check.instructions ?? "").isEmpty { out.append("\(name)：手动检查需要 instructions") }
+                if (t.check.instructions ?? "").isEmpty { out.append(L("\(name): a manual check needs instructions", "\(name)：手动检查需要 instructions")) }
             case .confirmation:
                 break
             }

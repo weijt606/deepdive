@@ -7,11 +7,11 @@ import Testing
 struct SecurityHardeningTests {
     @Test func logFileLeavesOutTypedTextAndModelText() {
         let typed = "输入 \"\(LogPrivacy.typed("my secret note"))\" 到 [62] TextArea"
-        #expect(LogPrivacy.forFile(.action, typed) == "输入 \"（14 个字符）\" 到 [62] TextArea")
+        #expect(LogPrivacy.forFile(.action, typed) == "输入 \"\(L("(14 characters)", "（14 个字符）"))\" 到 [62] TextArea")
         // The window still shows the text: the marker is invisible.
         #expect(typed.filter { $0 != LogPrivacy.marker } == "输入 \"my secret note\" 到 [62] TextArea")
         #expect(LogPrivacy.forFile(.dim, "💭 the page says something private") == nil)
-        #expect(LogPrivacy.forFile(.success, "Lunch is at the cafe on Main St") == "完成（总结不写入日志）")
+        #expect(LogPrivacy.forFile(.success, "Lunch is at the cafe on Main St") == L("Done (the summary is not logged)", "完成（总结不写入日志）"))
         #expect(!(LogPrivacy.forFile(.info, "❓ which account?") ?? "").contains("account"))
     }
 
@@ -26,7 +26,7 @@ struct SecurityHardeningTests {
 
     @Test func markerInsideTypedTextCannotUnhideTheRest() {
         let tricky = LogPrivacy.typed("a\u{2063}b")
-        #expect(LogPrivacy.hideTyped("x \(tricky) y") == "x （2 个字符） y")
+        #expect(LogPrivacy.hideTyped("x \(tricky) y") == "x \(L("(2 characters)", "（2 个字符）")) y")
     }
 
     @Test func redirectsStayOnTheSameServer() {

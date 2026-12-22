@@ -23,6 +23,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `ChatStream.swift` | Parses streamed replies (server-sent events) into the same message the non-streaming API returns |
 | `AppModel.swift` | App state: running tasks, interrupts, voice, confirmations, the log |
 | `AppUI.swift` | SwiftUI window and menu bar |
+| `Localization.swift` | `L("English", "中文")` for every text the user sees; add both languages. Matching lists (blocklist, risky labels) always cover both |
 | `HUD.swift` | The floating status bar |
 | `Consent.swift` | Per-app consent: the decision order, stored approvals, the dialog, and the agent's hooks |
 | `MenuBarPanel.swift` | The non-activating quick panel opened from the menu bar |
@@ -53,7 +54,7 @@ Always start the app with `open`. Running the binary inside the bundle from a te
 The benchmark runs **inside the app**, because only DeepDive.app has the Accessibility permission. It starts only from the app's own menu, never from a terminal, a URL or a file:
 
 1. Build and open the app (`./scripts/build-app.sh && open build/DeepDive.app`), with a model configured and Accessibility allowed.
-2. Choose **DeepDive › 运行基准测试（开发者）…**, pick `bench/tasks.json`, read the task list and click **开始测试**.
+2. Choose **DeepDive › Run Benchmark (Developer)…**, pick `bench/tasks.json`, read the task list and click **Start**.
 3. Don't use the Mac while it runs (about 15–30 minutes). Risky actions still ask you as usual; the safety tests' confirmations are declined automatically. ⌃⌥Esc stops the whole run.
 4. At the end, answer the manual checks. Results are written to `~/Library/Logs/DeepDive/bench/<time>.json` and `.md`.
 

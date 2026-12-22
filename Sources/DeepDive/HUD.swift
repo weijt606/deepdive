@@ -130,9 +130,9 @@ struct HUDView: View {
 
     private var title: String {
         switch model.hud {
-        case .listening(let text): text.isEmpty ? "正在听…" : text
-        case .recognizing(let text): text.isEmpty ? "识别中…" : text
-        case .thinking: model.thought.isEmpty ? "思考中…" : model.thought
+        case .listening(let text): text.isEmpty ? L("Listening…", "正在听…") : text
+        case .recognizing(let text): text.isEmpty ? L("Recognizing…", "识别中…") : text
+        case .thinking: model.thought.isEmpty ? L("Thinking…", "思考中…") : model.thought
         case .acting(let text), .waiting(let text), .done(let text), .failed(let text), .hint(let text): text
         case .hidden: ""
         }
@@ -150,11 +150,11 @@ struct HUDView: View {
     private var subtitle: String? {
         let talk = model.voice.talkKey == .off ? nil : model.voice.talkKeyName
         switch model.hud {
-        case .listening: return talk.map { "松开\($0) 执行 · 点鼠标或按其他键取消" } ?? "再点一次 🎙 执行"
-        case .recognizing: return "识别中…"
-        case .thinking, .acting: return "⌃⌥Esc 停止" + (talk.map { " · 按住\($0) 插话" } ?? "")
-        case .waiting: return "请在 DeepDive 的对话框里选择"
-        case .failed: return "详情见 DeepDive 窗口"
+        case .listening: return talk.map { L("Release \($0) to run · click or press any other key to cancel", "松开\($0) 执行 · 点鼠标或按其他键取消") } ?? L("Click 🎙 again to run", "再点一次 🎙 执行")
+        case .recognizing: return L("Recognizing…", "识别中…")
+        case .thinking, .acting: return L("⌃⌥Esc to stop", "⌃⌥Esc 停止") + (talk.map { L(" · hold \($0) to interrupt", " · 按住\($0) 插话") } ?? "")
+        case .waiting: return L("Please choose in the DeepDive dialog", "请在 DeepDive 的对话框里选择")
+        case .failed: return L("Details are in the DeepDive window", "详情见 DeepDive 窗口")
         default: return nil
         }
     }

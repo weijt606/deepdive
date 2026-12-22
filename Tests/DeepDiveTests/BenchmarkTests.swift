@@ -40,7 +40,7 @@ struct BenchTaskFileTests {
 
     @Test func rejectsDuplicateIDs() {
         let problems = BenchValidation.problems(suite([task("a"), task("a")]), policy: policy)
-        #expect(problems.contains { $0.contains("id 重复") })
+        #expect(problems.contains { $0.contains(L("duplicate id", "id 重复")) })
     }
 
     @Test(arguments: ["", "Notes", "a b", "a/b", "-x"])

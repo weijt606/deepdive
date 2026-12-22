@@ -99,7 +99,7 @@ struct ConsentGateTests {
         #expect(await gate.ensure(mail, policy: policy).decision == .denied)
         #expect(await gate.ensure(mail, policy: policy).decision == .denied)
         #expect(dialog.shown.count == 1)
-        #expect(gate.blockReason(bundleID: mail.bundleID, name: mail.name, policy: policy)?.contains("没有允许") == true)
+        #expect(gate.blockReason(bundleID: mail.bundleID, name: mail.name, policy: policy)?.contains(L("did not allow", "没有允许")) == true)
     }
 
     @Test func stoppedDialogRecordsNothingAndStaysClosed() async {
@@ -199,7 +199,7 @@ struct ConsentPromptTests {
 
     @Test @MainActor func buttonsInOrder() {
         let alert = ConsentPrompt.alert(for: mail)
-        #expect(alert.messageText == "允许 DeepDive 操作「邮件」吗？")
-        #expect(alert.buttons.map(\.title) == ["不允许", "仅这一次", "始终允许"])
+        #expect(alert.messageText == L("Allow DeepDive to operate “邮件”?", "允许 DeepDive 操作「邮件」吗？"))
+        #expect(alert.buttons.map(\.title) == [L("Don't Allow", "不允许"), L("Only This Time", "仅这一次"), L("Always Allow", "始终允许")])
     }
 }

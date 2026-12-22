@@ -28,7 +28,7 @@ enum UI {
     }
 
     static func confirm(_ what: String) -> Bool {
-        let answer = ask("⚠️  即将执行：\(what)\n   确认执行吗？[y/N]")?.trimmingCharacters(in: .whitespaces).lowercased()
+        let answer = ask(L("⚠️  About to do this: \(what)\n   Go ahead? [y/N]", "⚠️  即将执行：\(what)\n   确认执行吗？[y/N]"))?.trimmingCharacters(in: .whitespaces).lowercased()
         return answer == "y" || answer == "yes" || answer == "是"
     }
 }

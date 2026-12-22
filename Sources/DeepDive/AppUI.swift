@@ -62,7 +62,7 @@ private struct BenchBanner: View {
             Image(systemName: "gauge.with.dots.needle.67percent")
             Text(text).lineLimit(1)
             Spacer()
-            Text("⌃⌥Esc 停止").foregroundStyle(.secondary)
+            Text(L("⌃⌥Esc to stop", "⌃⌥Esc 停止")).foregroundStyle(.secondary)
         }
         .font(.system(size: 11))
         .padding(.horizontal, 14)
@@ -85,37 +85,37 @@ private struct Header: View {
                     Text(model.modelName).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .buttonStyle(.plain)
-                .help("模型与 API 设置")
+                .help(L("Model and API settings", "模型与 API 设置"))
             }
             Spacer()
             if model.voice.enabled {
                 Menu {
-                    Picker("识别语言", selection: $model.language) {
+                    Picker(L("Speech language", "识别语言"), selection: $model.language) {
                         ForEach(VoiceSettings.languageChoices(including: model.language), id: \.id) { choice in
                             Text(choice.name).tag(choice.id)
                         }
                     }
                     .pickerStyle(.inline)
                     Divider()
-                    Button("恢复默认（配置文件或系统语言）") { model.resetLanguage() }
+                    Button(L("Use Default (config file or system language)", "恢复默认（配置文件或系统语言）")) { model.resetLanguage() }
                 } label: {
                     Label(VoiceSettings.languageName(model.language), systemImage: "globe")
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("语音识别的语言")
+                .help(L("Speech recognition language", "语音识别的语言"))
             }
             Menu {
-                Button("模型与 API 设置…") { model.showSettings = true }
-                Button("隐私与安全…") { model.showPrivacy = true }
-                Button("任务历史…") { model.showHistory = true }
-                Button("显示快捷面板") { model.panel?.show(typing: true) }
+                Button(L("Model and API Settings…", "模型与 API 设置…")) { model.showSettings = true }
+                Button(L("Privacy & Safety…", "隐私与安全…")) { model.showPrivacy = true }
+                Button(L("Task History…", "任务历史…")) { model.showHistory = true }
+                Button(L("Show Quick Panel", "显示快捷面板")) { model.panel?.show(typing: true) }
                 Divider()
-                Button("读取当前窗口（调试）") { model.dumpScreen() }.disabled(model.running || !model.trusted)
-                Button("清空对话") { model.clearConversation() }.disabled(model.running || model.entries.isEmpty)
+                Button(L("Read Current Window (Debug)", "读取当前窗口（调试）")) { model.dumpScreen() }.disabled(model.running || !model.trusted)
+                Button(L("Clear Conversation", "清空对话")) { model.clearConversation() }.disabled(model.running || model.entries.isEmpty)
                 Divider()
-                Button("打开日志文件夹") { NSWorkspace.shared.activateFileViewerSelecting([FileLog.url]) }
-                Button("打开配置文件夹") { NSWorkspace.shared.open(Config.file.deletingLastPathComponent()) }
+                Button(L("Open Log Folder", "打开日志文件夹")) { NSWorkspace.shared.activateFileViewerSelecting([FileLog.url]) }
+                Button(L("Open Config Folder", "打开配置文件夹")) { NSWorkspace.shared.open(Config.file.deletingLastPathComponent()) }
                 Divider()
                 Text("DeepDive \(DeepDive.version)")
             } label: {
@@ -131,10 +131,10 @@ private struct Header: View {
 
     private var statusText: String {
         switch model.activity {
-        case .setupNeeded: "需要完成设置"
-        case .listening: "正在听…"
-        case .working: "执行中"
-        case .ready: model.voice.talkKey == .off ? "就绪" : "就绪 · 按住\(model.voice.talkKeyName) 说话"
+        case .setupNeeded: L("Setup needed", "需要完成设置")
+        case .listening: L("Listening…", "正在听…")
+        case .working: L("Working", "执行中")
+        case .ready: model.voice.talkKey == .off ? L("Ready", "就绪") : L("Ready · hold \(model.voice.talkKeyName) to talk", "就绪 · 按住\(model.voice.talkKeyName) 说话")
         }
     }
 }
@@ -176,7 +176,7 @@ private struct SetupCard: View {
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 let done = model.setup.filter(\.ok).count
-                Text("已完成 \(done)/\(model.setup.count)").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(L("\(done)/\(model.setup.count) done", "已完成 \(done)/\(model.setup.count)")).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             ForEach(model.setup.filter { !$0.ok }) { item in
                 HStack(alignment: .top, spacing: 10) {
@@ -205,7 +205,7 @@ private struct SetupCard: View {
     }
 
     private var title: String {
-        model.activity == .setupNeeded ? "开始之前，还差几步" : "语音和截图还差几步（可选）"
+        model.activity == .setupNeeded ? L("A few steps before you start", "开始之前，还差几步") : L("A few steps for voice and screenshots (optional)", "语音和截图还差几步（可选）")
     }
 }
 
@@ -214,9 +214,9 @@ private struct SetupCard: View {
 private struct EmptyState: View {
     @ObservedObject var model: AppModel
     private let examples = [
-        "打开备忘录，新建一条笔记，写上：明天买牛奶",
-        "在 Safari 里搜索 DeepSeek",
-        "打开日历，看看明天有什么安排",
+        L("Open Notes and create a note that says: buy milk tomorrow", "打开备忘录，新建一条笔记，写上：明天买牛奶"),
+        L("Search for DeepSeek in Safari", "在 Safari 里搜索 DeepSeek"),
+        L("Open Calendar and check what is planned for tomorrow", "打开日历，看看明天有什么安排"),
     ]
 
     var body: some View {
@@ -226,20 +226,20 @@ private struct EmptyState: View {
                 .foregroundStyle(.tint)
                 .padding(.top, 18)
             VStack(spacing: 6) {
-                Text("说一句，Mac 帮你做完").font(.system(size: 18, weight: .semibold))
+                Text(L("Say it, and your Mac does it", "说一句，Mac 帮你做完")).font(.system(size: 18, weight: .semibold))
                 Text(howTo).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             if model.voice.talkKey != .off {
                 HStack(spacing: 6) {
-                    KeyCap(model.voice.talkKey == .rightCommand ? "右 ⌘" : "右 ⌥")
-                    Text("按住说话，松开执行").font(.system(size: 12)).foregroundStyle(.secondary)
+                    KeyCap(model.voice.talkKey == .rightCommand ? L("Right ⌘", "右 ⌘") : L("Right ⌥", "右 ⌥"))
+                    Text(L("Hold to talk, release to run", "按住说话，松开执行")).font(.system(size: 12)).foregroundStyle(.secondary)
                     Text("·").foregroundStyle(.tertiary)
                     KeyCap("⌃⌥Esc")
-                    Text("停止").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(L("Stop", "停止")).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
             VStack(spacing: 6) {
-                Text("试试这些").font(.system(size: 11)).foregroundStyle(.tertiary)
+                Text(L("Try these", "试试这些")).font(.system(size: 11)).foregroundStyle(.tertiary)
                 ForEach(examples, id: \.self) { example in
                     Button { model.input = example } label: {
                         Text(example).font(.system(size: 12)).padding(.horizontal, 10).padding(.vertical, 5)
@@ -256,9 +256,9 @@ private struct EmptyState: View {
 
     private var howTo: String {
         if model.voice.talkKey != .off {
-            return "在任何应用里按住\(model.voice.talkKeyName) 说出任务，或者在下面输入。\nDeepDive 会读取最前方的窗口，替你点击和输入。"
+            return L("Hold \(model.voice.talkKeyName) in any app and say your task, or type it below.\nDeepDive reads the frontmost window, then clicks and types for you.", "在任何应用里按住\(model.voice.talkKeyName) 说出任务，或者在下面输入。\nDeepDive 会读取最前方的窗口，替你点击和输入。")
         }
-        return "在下面输入任务。DeepDive 会读取最前方的窗口，替你点击和输入。"
+        return L("Type a task below. DeepDive reads the frontmost window, then clicks and types for you.", "在下面输入任务。DeepDive 会读取最前方的窗口，替你点击和输入。")
     }
 }
 
@@ -354,7 +354,7 @@ private struct WorkingRow: View {
             Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
             Spacer()
             KeyCap("⌃⌥Esc")
-            Text("停止").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(L("Stop", "停止")).font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .padding(.leading, 2)
     }
@@ -363,7 +363,7 @@ private struct WorkingRow: View {
         switch hud {
         case .acting(let s): s
         case .waiting(let s): s
-        default: "思考中…"
+        default: L("Thinking…", "思考中…")
         }
     }
 }
@@ -395,7 +395,7 @@ private struct Composer: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .help("停止（⌃⌥Esc）")
+                .help(L("Stop (⌃⌥Esc)", "停止（⌃⌥Esc）"))
             } else {
                 Button { model.submit() } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
@@ -403,7 +403,7 @@ private struct Composer: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(model.input.isEmpty || !model.canRun ? Color.secondary.opacity(0.5) : Color.accentColor)
                 .disabled(model.input.isEmpty || !model.canRun)
-                .help(model.running ? "打断当前任务，改做这条" : "执行（回车）")
+                .help(model.running ? L("Interrupt the current task and do this instead", "打断当前任务，改做这条") : L("Run (Return)", "执行（回车）"))
             }
         }
         .padding(12)
@@ -411,8 +411,8 @@ private struct Composer: View {
     }
 
     private var placeholder: String {
-        if model.running { return "输入新指令可以打断当前任务…" }
-        return "告诉 DeepDive 要做什么，回车执行"
+        if model.running { return L("Type a new task to interrupt the current one…", "输入新指令可以打断当前任务…") }
+        return L("Tell DeepDive what to do, then press Return", "告诉 DeepDive 要做什么，回车执行")
     }
 }
 
@@ -443,9 +443,9 @@ private struct MicButton: View {
     }
 
     private var help: String {
-        if model.listening { return "点一下执行" }
-        let key = model.voice.talkKey == .off ? "" : "；也可以在任何应用里按住\(model.voice.talkKeyName) 说话"
-        return "点一下开始说话，再点一下执行" + key
+        if model.listening { return L("Click to run", "点一下执行") }
+        let key = model.voice.talkKey == .off ? "" : L("; or hold \(model.voice.talkKeyName) in any app to talk", "；也可以在任何应用里按住\(model.voice.talkKeyName) 说话")
+        return L("Click to start talking, click again to run", "点一下开始说话，再点一下执行") + key
     }
 }
 
@@ -458,38 +458,38 @@ struct MenuBarContent: View {
     var body: some View {
         Text(model.statusText)
         Divider()
-        Button("快捷面板") {
+        Button(L("Quick Panel", "快捷面板")) {
             // After the menu has closed, so the panel keeps keyboard focus.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { model.panel?.show(typing: true) }
         }
         .keyboardShortcut("k")
         if model.voice.enabled {
-            Button(model.listening ? "执行刚才说的" : "开始说话") { model.toggleListening() }
+            Button(model.listening ? L("Run What I Said", "执行刚才说的") : L("Start Talking", "开始说话")) { model.toggleListening() }
                 .disabled(!model.canRun)
         }
-        Button("停止任务") { model.stop() }
+        Button(L("Stop Task", "停止任务")) { model.stop() }
             .disabled(!model.running)
         Divider()
-        Button("打开 DeepDive 窗口") {
+        Button(L("Open DeepDive Window", "打开 DeepDive 窗口")) {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
-        Button("模型与 API 设置…") {
+        Button(L("Model and API Settings…", "模型与 API 设置…")) {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
             model.showSettings = true
         }
-        Button("隐私与安全…") {
+        Button(L("Privacy & Safety…", "隐私与安全…")) {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
             model.showPrivacy = true
         }
-        Button("任务历史…") {
+        Button(L("Task History…", "任务历史…")) {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
             model.showHistory = true
         }
-        Button("退出 DeepDive") { NSApp.terminate(nil) }
+        Button(L("Quit DeepDive", "退出 DeepDive")) { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }
@@ -525,12 +525,12 @@ struct DeepDiveApp: App {
         .defaultSize(width: 540, height: 620)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("模型与 API 设置…") { model.showSettings = true }
+                Button(L("Model and API Settings…", "模型与 API 设置…")) { model.showSettings = true }
                     .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(after: .appSettings) {
                 // Developers only: runs the task file you pick, after listing every task for confirmation.
-                Button("运行基准测试（开发者）…") { model.runBenchmark() }
+                Button(L("Run Benchmark (Developer)…", "运行基准测试（开发者）…")) { model.runBenchmark() }
                     .disabled(model.running || !model.canRun)
             }
         }
