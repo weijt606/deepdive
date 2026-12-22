@@ -337,8 +337,15 @@ final class AppModel: ObservableObject, AgentHost {
         skillDraft = nil
     }
 
+    /// Runs a saved skill. Started only by a click in the Skills list.
+    func run(_ skill: Skill, values: [String: String]) {
+        guard !running else { return }
+        // The values are typed text, so the history and the log get the name only.
+        start(L("Skill: \(skill.name)", "技能：\(skill.name)"), viaVoice: false, skill: (skill, values))
+    }
+
     /// Runs a task. If one is already running, it is cancelled and the new instruction continues the conversation.
-    private func start(_ text: String, viaVoice: Bool, interrupting: Bool = false) {
+    private func start(_ text: String, viaVoice: Bool, interrupting: Bool = false, skill: (skill: Skill, values: [String: String])? = nil) {
         guard let agent else { return flash(.failed(L("No API key set up yet", "还没有配置 API key")), seconds: 4) }
         guard !benchmarking else {
             addLog(.warn, L("The benchmark is running. Press ⌃⌥Esc to stop it before you enter a task.", "基准测试正在运行，按 ⌃⌥Esc 停止后再输入任务。"))
@@ -377,12 +384,14 @@ final class AppModel: ObservableObject, AgentHost {
         handOffFocus()
         let task = Task.detached { [agent] in
             await Self.waitUntilNotFrontmost()
+            if let skill { return await agent.run(skill: skill.skill, values: skill.values) }
             return await agent.run(task: text, interrupting: interrupting)
         }
         current = task
         Stopper.shared.track(task)
         Task {
             let outcome = await task.value
+            self.taskSteps += agent.replayedSteps
             self.running = false
             self.current = nil
             Stopper.shared.untrack()
