@@ -36,8 +36,8 @@ final class Agent {
     /// The desktop being operated (see DesktopBackend).
     let backend: DesktopBackend
     /// Set when an action in the current batch already waited for the screen (opening a page or an app).
-    private var settledByAction = false
-    private var messages: [JSON] = []
+    var settledByAction = false
+    var messages: [JSON] = []
     private var stripReasoning = false
     /// Prompt tokens the conversation may use (`DEEPDIVE_CONTEXT_TOKENS`); see Context.
     let contextBudget: Int
@@ -49,8 +49,10 @@ final class Agent {
     private(set) var recording: SkillDraft?
     /// Whether the action being carried out needed the user's confirmation.
     private var askedToConfirm = false
+    /// Steps of the current or last skill that ran without the model (see SkillReplay.swift).
+    var replayedSteps = 0
     /// The user's own tasks in this conversation, and the sites they approved: opening any other site asks first.
-    private var tasksText = ""
+    var tasksText = ""
     private var approvedHosts: Set<String> = []
     /// Screenshots need both the setting and the Screen Recording permission; without the permission the
     /// screenshot tools are not offered at all, so the model doesn't waste steps on them.
@@ -83,18 +85,25 @@ final class Agent {
 
     @discardableResult
     func run(task: String, interrupting: Bool = false) async -> RunOutcome {
+        replayedSteps = 0
+        return await metered { await self.runSteps(task: task, interrupting: interrupting) }
+    }
+
+    /// Runs a task and logs the tokens it used.
+    func metered(_ body: () async -> RunOutcome) async -> RunOutcome {
         runPromptTokens = 0
         runCompletionTokens = 0
         runRequests = 0
         runEstimated = false
-        let outcome = await runSteps(task: task, interrupting: interrupting)
+        let outcome = await body()
         if runRequests > 0 {
             log(.timing, L("Tokens for this task: \(runEstimated ? "about " : "")\(runPromptTokens) in, \(runCompletionTokens) out, \(runRequests) requests", "本次任务 tokens：\(runEstimated ? "约 " : "")输入 \(runPromptTokens)，输出 \(runCompletionTokens)，共 \(runRequests) 次请求"))
         }
         return outcome
     }
 
-    private func runSteps(task: String, interrupting: Bool) async -> RunOutcome {
+    /// `skillValues` is set when the model takes over from a skill: what the user typed for that run.
+    func runSteps(task: String, interrupting: Bool, skillValues: [String: String]? = nil) async -> RunOutcome {
         // Compaction keeps the conversation small; this is only a safety net.
         if messages.count > Context.hardMessageCap {
             reset()
@@ -102,8 +111,9 @@ final class Agent {
         }
         lastScreenshot = nil
         // An interrupting instruction is only the end of a longer task, so it is no recipe by itself.
-        recording = interrupting ? nil : SkillDraft(task: task)
-        tasksText += "\n" + task.lowercased()
+        recording = interrupting || skillValues != nil ? nil : SkillDraft(task: task)
+        // A skill's own text is not something the user just asked for, so it does not vouch for sites.
+        if skillValues == nil { tasksText += "\n" + task.lowercased() }
         // The permission may have changed since the last task.
         messages[0] = ["role": "system", "content": .string(Tools.systemPrompt(vision: vision))]
         messages.append(["role": "user", "content": .string(Self.taskMessage(task, interrupting: interrupting))])
@@ -196,17 +206,17 @@ final class Agent {
     }
 
     /// Waits until the interface stops changing (see UISettle) and logs how long that took.
-    private func waitForUI(_ timing: UISettle.Timing) async {
+    func waitForUI(_ timing: UISettle.Timing) async {
         guard let result = try? await backend.waitUntilSettled(timing) else { return }
         let note = !result.observed ? L("fixed wait", "固定等待") : result.settled ? L("\(result.changes) changes", "\(result.changes) 处变化") : L("still changing at the time limit", "到上限仍在变化")
         log(.timing, String(format: L("UI settled in %.2fs (%@)", "界面稳定 %.2fs（%@）"), result.seconds, note))
     }
 
-    private func log(_ kind: LogKind, _ text: String) {
+    func log(_ kind: LogKind, _ text: String) {
         host?.log(kind, text)
     }
 
-    private func stopped() -> RunOutcome {
+    func stopped() -> RunOutcome {
         // How long the stop took, from the hotkey or Stop button to here, where nothing is sent any more.
         // Shown in the window only (.dim lines are not written to the log file).
         if let ms = Stopper.shared.takeStopLatency() { log(.dim, L("(Stopped in \(ms) ms)", "（停止用时 \(ms) ms）")) }
@@ -302,6 +312,12 @@ final class Agent {
     /// Adds the current screen state; older snapshots are replaced by a placeholder to keep the context small.
     /// With vision on, the most recent screenshot stays while click_point can still use it.
     private func attachScreen(image: String?) async {
+        let snap = await readScreen()
+        messages = Context.withNewScreen(messages, snapshot: snap.text, image: image,
+                                         keepLastImage: vision && lastScreenshot != nil)
+    }
+
+    func readScreen() async -> ScreenSnapshot {
         var snap = backend.snapshot()
         if snap.retryAfterEnabling, !Task.isCancelled {
             // A Chromium or Electron app builds its accessibility tree only once asked: give it a moment.
@@ -311,8 +327,7 @@ final class Agent {
             snap = backend.snapshot()
         }
         if let reason = snap.blockedReason { log(.warn, L("🔒 \(reason). Its content is not sent to the model.", "🔒 \(reason)，内容不会发给模型。")) }
-        messages = Context.withNewScreen(messages, snapshot: snap.text, image: image,
-                                         keepLastImage: vision && lastScreenshot != nil)
+        return snap
     }
 
     static func stripThinking(_ text: String) -> String {
@@ -329,9 +344,11 @@ final class Agent {
         var halt = false
         /// The action did not happen, or not completely.
         var failed = false
+        /// The user said no.
+        var declined = false
     }
 
-    private func execute(name: String, args: JSON) async -> Outcome {
+    func execute(name: String, args: JSON) async -> Outcome {
         let risky = args["risky"]?.bool ?? false
         do {
             if ["click", "type_text", "press_keys", "scroll", "click_point", "screenshot", "focus_window"].contains(name) {
@@ -522,7 +539,7 @@ final class Agent {
             return Outcome(text: "Cancelled by user.", halt: true, failed: true)
         } catch let declined as Declined {
             log(.warn, L("Step cancelled: \(declined.what)", "已取消这一步：\(declined.what)"))
-            return Outcome(text: "The user declined this action. Do not retry it; ask the user what to do instead, or finish.", halt: true, failed: true)
+            return Outcome(text: "The user declined this action. Do not retry it; ask the user what to do instead, or finish.", halt: true, failed: true, declined: true)
         } catch {
             log(.error, error.localizedDescription)
             return Outcome(text: "Error: \(error.localizedDescription)", halt: true, failed: true)

@@ -67,6 +67,7 @@ struct Skill: Codable, Equatable, Identifiable {
     var created: Date
 
     /// The task with the parameters filled in. One pass, so a value that contains `{…}` stays as typed.
+    /// A parameter without a value keeps its placeholder.
     func filledTask(_ values: [String: String]) -> String {
         var out = "", rest = task[...]
         while let open = rest.firstIndex(of: "{") {
@@ -74,7 +75,8 @@ struct Skill: Codable, Equatable, Identifiable {
             rest = rest[open...]
             guard let close = rest.firstIndex(of: "}") else { break }
             let name = String(rest[rest.index(after: open)..<close])
-            out += parameters.contains(name) ? (values[name] ?? "") : String(rest[...close])
+            let value = parameters.contains(name) ? values[name] ?? "" : ""
+            out += value.isEmpty ? String(rest[...close]) : value
             rest = rest[rest.index(after: close)...]
         }
         return out + rest
