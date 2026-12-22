@@ -11,6 +11,9 @@
 Asks before it touches a new app, speaks English, and fixes a missing confirmation in 0.1.0. Includes everything listed under 0.1.0 in the changelog.
 
 - The interface is in English or Chinese (#1), following the macOS language order or the per-app language in System Settings; permission prompts are translated too. The blocklist, risky labels and spoken confirmation keep covering both languages
+- Fixed: mouse clicks on the buttons of DeepDive's dialogs (questions, confirmations, per-app consent) were often ignored
+- Voice: the first words are no longer cut off as easily. The recognizer and audio system are loaded at launch, the microphone turns on 0.15 s after the talk key goes down (was 0.25 s), and the status bar says "Listening" only once sound arrives. The log records how long the microphone took
+- The status bar shows a moving waveform of the microphone input, also while a spoken confirmation is heard (five bars with Reduce Motion on)
 - Security fixes after a second audit:
   - Clicking a menu item is judged like its keyboard shortcut: File → Move to Trash (⌘⌫), Open (⌘O in Finder) and launcher items ask first, as do items in the Open With, Services and Quick Actions submenus; "trash" / "废纸篓" labels count as risky
   - Other windows whose pages could not be checked in time are listed without title or id (they were listed before)

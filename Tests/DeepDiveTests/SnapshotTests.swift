@@ -82,7 +82,9 @@ struct SnapshotTests {
         let model = AppModel(preview: true)
         let states: [(String, HUDState, Float)] = [
             ("listening", .listening("打开备忘录，新建一条笔记"), 0.8),
+            ("starting-mic", .startingMic, 0),
             ("listening-empty", .listening(""), 0.2),
+            ("waiting-voice", .waiting("请说“确认”执行，或点对话框里的按钮"), 0.8),
             ("recognizing", .recognizing("打开备忘录，新建一条笔记"), 0),
             ("thinking", .thinking, 0),
             ("acting", .acting("点击 [76] Button \"New Note\""), 0),
