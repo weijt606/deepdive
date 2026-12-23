@@ -110,7 +110,7 @@ private struct Header: View {
                 Button(L("Privacy & Safety…", "隐私与安全…")) { model.showPrivacy = true }
                 Button(L("Task History…", "任务历史…")) { model.showHistory = true }
                 Button(L("Show Quick Panel", "显示快捷面板")) { model.panel?.show(typing: true) }
-                if model.voice.enabled {
+                if model.voice.speak != .off {
                     Menu(L("Reply Voice", "播报声音")) {
                         Picker(L("Reply Voice", "播报声音"), selection: Binding(get: { model.replyVoice }, set: { model.replyVoice = $0 })) {
                             Text(L("Automatic (calm male voice)", "自动（沉稳男声）")).tag("")

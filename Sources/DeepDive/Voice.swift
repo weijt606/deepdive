@@ -10,6 +10,7 @@ struct VoiceSettings: Equatable {
         case off
     }
 
+    /// Replies are text on the screen; hearing them as well is opt-in.
     enum SpeakMode: String {
         /// Speak only for tasks that were started by voice.
         case auto
@@ -39,7 +40,7 @@ struct VoiceSettings: Equatable {
     static func from(_ values: [String: String], preferredLanguages: [String], supported: Set<String> = [], picked: String? = nil) -> VoiceSettings {
         let enabled = values["DEEPDIVE_VOICE"].map { !["0", "false", "no", "off"].contains($0.lowercased()) } ?? true
         let key = values["DEEPDIVE_TALK_KEY"].flatMap { TalkKey(rawValue: $0.lowercased()) } ?? .rightOption
-        let speak = values["DEEPDIVE_SPEAK"].flatMap { SpeakMode(rawValue: $0.lowercased()) } ?? .auto
+        let speak = values["DEEPDIVE_SPEAK"].flatMap { SpeakMode(rawValue: $0.lowercased()) } ?? .off
         let language = picked ?? values["DEEPDIVE_VOICE_LANG"] ?? defaultLanguage(preferredLanguages, supported: supported)
         let confirm = values["DEEPDIVE_VOICE_CONFIRM"].map { ["1", "true", "yes", "on"].contains($0.lowercased()) } ?? false
         return VoiceSettings(enabled: enabled, talkKey: enabled ? key : .off, language: language, speak: enabled ? speak : .off,
@@ -398,7 +399,7 @@ final class SpeechInput {
     }
 }
 
-/// Short spoken status lines. Only fixed phrases are spoken, never screen content or typed text.
+/// Short spoken status lines, off unless DEEPDIVE_SPEAK is set. Only fixed phrases are spoken, never screen content or typed text.
 @MainActor
 final class Speaker {
     enum Phrase: CaseIterable {

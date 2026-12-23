@@ -132,6 +132,8 @@ final class AppModel: ObservableObject, AgentHost {
     private var speaker: Speaker
     /// Whether status lines are spoken for the running task.
     private var speakingTask = false
+    /// Whether the running task was spoken, so a risky action may be confirmed by voice (if turned on).
+    private var spokenTask = false
     /// A new instruction waiting for the interrupted task to wind down.
     private var pendingInterrupt: (text: String, viaVoice: Bool)?
     /// Set when speaking stopped the running task; the next spoken task then continues it.
@@ -393,6 +395,7 @@ final class AppModel: ObservableObject, AgentHost {
         lastError = nil
         show(.thinking)
         speakingTask = voice.speak == .on || (voice.speak == .auto && viaVoice)
+        spokenTask = viaVoice
         if speakingTask { speaker.say(.ok) }
         handOffFocus()
         let task = Task.detached { [agent] in
@@ -417,7 +420,9 @@ final class AppModel: ObservableObject, AgentHost {
             guard self.phase == .idle else { return }
             if self.speakingTask { self.speaker.say(Self.phrase(for: outcome)) }
             switch outcome {
-            case .finished: self.flash(.done(Self.oneLine(self.lastSuccess ?? L("Done", "完成"))), seconds: 5)
+            case .finished:
+                let reply = Self.reply(self.lastSuccess ?? "")
+                self.flash(.done(reply), seconds: Self.readingTime(reply))
             case .stopped: self.flash(.hint(L("Stopped", "已停止")), seconds: 2)
             case .failed: self.flash(.failed(Self.oneLine(self.lastError ?? L("Something went wrong, see the DeepDive window", "出错了，请看 DeepDive 窗口"))), seconds: 6)
             case .outOfSteps: self.flash(.failed(L("Out of steps, stopping here", "步数用完了，先停在这里")), seconds: 5)
@@ -471,6 +476,7 @@ final class AppModel: ObservableObject, AgentHost {
         running = true
         benchmarking = true
         speakingTask = false
+        spokenTask = false
         pendingInterrupt = nil
         stoppedForVoice = false
         FileLog.write(.user, L("(Benchmark: \(plan.suite.tasks.count) tasks)", "（基准测试：\(plan.suite.tasks.count) 个任务）"))
@@ -499,6 +505,25 @@ final class AppModel: ObservableObject, AgentHost {
         case .failed: .failed
         case .outOfSteps: .outOfSteps
         }
+    }
+
+    /// The model's closing message as shown on the screen: all of it, without Markdown marks or blank lines.
+    /// The window keeps the original.
+    nonisolated static func reply(_ text: String, limit: Int = 400) -> String {
+        let lines = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let joined = lines.joined(separator: "\n")
+        if joined.isEmpty { return L("Done", "完成") }
+        return joined.count > limit ? String(joined.prefix(limit - 1)) + "…" : joined
+    }
+
+    /// How long a reply stays on the screen: longer texts stay longer, between 5 and 20 seconds.
+    /// A Chinese character takes about as long to read as half an English word.
+    nonisolated static func readingTime(_ text: String) -> Double {
+        let units = text.unicodeScalars.reduce(0.0) { $0 + ($1.value >= 0x2E80 ? 0.16 : 0.055) }
+        return min(20, max(5, 2.5 + units))
     }
 
     /// First line of a message, shortened for the status bar.
@@ -549,7 +574,8 @@ final class AppModel: ObservableObject, AgentHost {
     private func show(_ state: HUDState) {
         hudID += 1
         hud = state
-        // Each step's thought starts empty; any other state replaces it.
+        // What the model wrote for a step stays up while the step runs; any other state clears it.
+        if case .acting = state { return }
         thought = ""
     }
 
@@ -735,7 +761,7 @@ final class AppModel: ObservableObject, AgentHost {
     }
 
     func confirm(_ what: String) async -> Bool {
-        let byVoice = voice.confirmByVoice && speakingTask && phase == .idle
+        let byVoice = voice.confirmByVoice && (spokenTask || speakingTask) && phase == .idle
             && SpeechInput.availability(language) == .ready
         if speakingTask && !byVoice { speaker.say(.needConfirm) }
         show(.waiting(L("Please confirm: \(Self.oneLine(what, limit: 60))", "需要你确认：\(Self.oneLine(what, limit: 60))")))
@@ -766,14 +792,15 @@ final class AppModel: ObservableObject, AgentHost {
         return approved
     }
 
-    /// Speaks the fixed prompt, listens for at most five seconds and then answers the open dialog:
+    /// Listens for at most eight seconds (five after a spoken prompt) and then answers the open dialog:
     /// "Go Ahead" only for a clear "确认" / "yes", "Cancel" for everything else, silence included.
     /// The user can still click a button at any time; the first answer wins.
     private func listenForConfirmation(_ dialog: AlertRunner) -> Task<Void, Never> {
         // From the prompt on, the talk key must not start a second recording.
         confirmingByVoice = true
         return Task { @MainActor in
-            await speaker.sayAndWait(.confirmByVoice)
+            let prompted = speakingTask
+            if prompted { await speaker.sayAndWait(.confirmByVoice) }
             guard !Task.isCancelled else { return }
             var heard = ""
             var lastChange = Date()
@@ -791,8 +818,10 @@ final class AppModel: ObservableObject, AgentHost {
             }
             show(.waiting(L("Say “yes” to go ahead, or use the buttons in the dialog", "请说“确认”执行，或点对话框里的按钮")))
             let started = Date()
-            // Stop after five seconds, or once the answer has been quiet for a moment.
-            while !Task.isCancelled, Date().timeIntervalSince(started) < 5,
+            // Without a spoken prompt there is the dialog to read first, so allow a little longer.
+            let limit: Double = prompted ? 5 : 8
+            // Stop at the limit, or once the answer has been quiet for a moment.
+            while !Task.isCancelled, Date().timeIntervalSince(started) < limit,
                   heard.isEmpty || Date().timeIntervalSince(lastChange) < 0.8
             {
                 try? await Task.sleep(nanoseconds: 100_000_000)

@@ -8,7 +8,7 @@ import Testing
 struct VoiceSettingsTests {
     @Test func defaults() {
         let v = VoiceSettings.from([:], preferredLanguages: ["zh-Hans-CN"])
-        #expect(v == VoiceSettings(enabled: true, talkKey: .rightOption, language: "zh-CN", speak: .auto))
+        #expect(v == VoiceSettings(enabled: true, talkKey: .rightOption, language: "zh-CN", speak: .off))
         #expect(v.chinese)
     }
 
@@ -27,6 +27,12 @@ struct VoiceSettingsTests {
         #expect(v.speak == .off)
         #expect(v.language == "ja-JP")
         #expect(!v.chinese)
+    }
+
+    @Test func spokenRepliesAreOptIn() {
+        #expect(VoiceSettings.from([:], preferredLanguages: ["en-US"]).speak == .off)
+        #expect(VoiceSettings.from(["DEEPDIVE_SPEAK": "auto"], preferredLanguages: ["en-US"]).speak == .auto)
+        #expect(VoiceSettings.from(["DEEPDIVE_SPEAK": "on"], preferredLanguages: ["en-US"]).speak == .on)
     }
 
     @Test func voiceConfirmationIsOptIn() {
@@ -64,7 +70,7 @@ struct VoiceSettingsTests {
     @Test func unknownValuesFallBackToDefaults() {
         let v = VoiceSettings.from(["DEEPDIVE_TALK_KEY": "space", "DEEPDIVE_SPEAK": "loud"], preferredLanguages: ["en-GB"])
         #expect(v.talkKey == .rightOption)
-        #expect(v.speak == .auto)
+        #expect(v.speak == .off)
     }
 
     @Test(arguments: [
@@ -188,6 +194,20 @@ struct SpokenFeedbackTests {
         let long = String(repeating: "很", count: 200)
         let short = AppModel.oneLine(long, limit: 10)
         #expect(short.count == 10 && short.hasSuffix("…"))
+    }
+
+    @Test func theReplyIsShownInFull() {
+        #expect(AppModel.reply("**完成了**\n\n  - 第二行 `x`") == "完成了\n- 第二行 x")
+        #expect(!AppModel.reply(" \n").isEmpty)
+        let long = AppModel.reply(String(repeating: "很", count: 900))
+        #expect(long.count == 400 && long.hasSuffix("…"))
+    }
+
+    @Test func longerRepliesStayLonger() {
+        #expect(AppModel.readingTime("完成") == 5)
+        let some = AppModel.readingTime(String(repeating: "字", count: 50))
+        #expect(some > 9 && some < 12)
+        #expect(AppModel.readingTime(String(repeating: "字", count: 400)) == 20)
     }
 
     @Test func loudnessIsClamped() {

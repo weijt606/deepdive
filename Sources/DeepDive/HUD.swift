@@ -18,14 +18,14 @@ enum HUDState: Equatable {
     case failed(String)
 }
 
-/// A click-through panel at the bottom of the screen. It never takes focus or mouse clicks, and it is not part of
+/// A click-through panel at the top centre of the screen: DeepDive answers here, in text. It never takes focus or mouse clicks, and it is not part of
 /// any screenshot DeepDive sends (screenshots capture only the target window).
 @MainActor
 final class HUDController {
     private let panel: NSPanel
     private weak var model: AppModel?
     private var cancellable: AnyCancellable?
-    static let size = NSSize(width: 620, height: 120)
+    static let size = NSSize(width: 620, height: 240)
 
     init(model: AppModel) {
         self.model = model
@@ -58,7 +58,7 @@ final class HUDController {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
-            panel.setFrameOrigin(NSPoint(x: frame.midX - Self.size.width / 2, y: frame.minY + 24))
+            panel.setFrameOrigin(NSPoint(x: frame.midX - Self.size.width / 2, y: frame.maxY - Self.size.height))
         }
         panel.orderFrontRegardless()
     }
@@ -79,42 +79,44 @@ struct HUDView: View {
 
     var body: some View {
         VStack {
-            Spacer(minLength: 0)
             if model.hud != .hidden {
                 bar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
+            Spacer(minLength: 0)
         }
-        .frame(width: HUDController.size.width, height: HUDController.size.height, alignment: .bottom)
+        .frame(width: HUDController.size.width, height: HUDController.size.height, alignment: .top)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.hud)
+        .animation(.easeOut(duration: 0.15), value: model.thought)
     }
 
     private var bar: some View {
-        HStack(spacing: 12) {
-            icon.frame(minWidth: 30, minHeight: 30, maxHeight: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 14, weight: .medium))
-                    .lineLimit(2)
-                    // A live transcript keeps its newest words visible; messages keep their beginning.
-                    .truncationMode(isTranscript ? .head : .tail)
-                if let subtitle {
-                    Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
+        FittedWidth(range: 280...560) {
+            HStack(spacing: 12) {
+                icon.frame(minWidth: 30, minHeight: 30, maxHeight: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 14, weight: .medium))
+                        .lineLimit(isReply ? 10 : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        // A live transcript keeps its newest words visible; messages keep their beginning.
+                        .truncationMode(isTranscript ? .head : .tail)
+                    if let subtitle {
+                        Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(minWidth: 280, maxWidth: 560)
-        .fixedSize(horizontal: true, vertical: false)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Color(white: 0.11).opacity(0.94))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(accent.opacity(0.55), lineWidth: 1))
                 .shadow(color: .black.opacity(0.35), radius: 14, y: 6))
-        .padding(.bottom, 10)
+        .padding(.top, 10)
     }
 
     @ViewBuilder private var icon: some View {
@@ -136,7 +138,9 @@ struct HUDView: View {
         case .listening(let text): text.isEmpty ? L("Listening…", "正在听…") : text
         case .recognizing(let text): text.isEmpty ? L("Recognizing…", "识别中…") : text
         case .thinking: model.thought.isEmpty ? L("Thinking…", "思考中…") : model.thought
-        case .acting(let text), .waiting(let text), .done(let text), .failed(let text), .hint(let text): text
+        // The model's own sentence, if it wrote one, says more than the step; the step is then the second line.
+        case .acting(let step): model.thought.isEmpty ? step : model.thought
+        case .waiting(let text), .done(let text), .failed(let text), .hint(let text): text
         case .hidden: ""
         }
     }
@@ -145,9 +149,15 @@ struct HUDView: View {
     private var isTranscript: Bool {
         switch model.hud {
         case .listening, .recognizing: true
-        case .thinking: !model.thought.isEmpty
+        case .thinking, .acting: !model.thought.isEmpty
         default: false
         }
+    }
+
+    /// The model's closing message: shown in full.
+    private var isReply: Bool {
+        if case .done = model.hud { return true }
+        return false
     }
 
     private var subtitle: String? {
@@ -156,6 +166,7 @@ struct HUDView: View {
         case .listening: return talk.map { L("Release \($0) to run · click or press any other key to cancel", "松开\($0) 执行 · 点鼠标或按其他键取消") } ?? L("Click 🎙 again to run", "再点一次 🎙 执行")
         case .startingMic: return L("Speak when the waveform appears", "看到波形再开始说")
         case .recognizing: return L("Recognizing…", "识别中…")
+        case .acting(let step) where !model.thought.isEmpty: return step
         case .thinking, .acting: return L("⌃⌥Esc to stop", "⌃⌥Esc 停止") + (talk.map { L(" · hold \($0) to interrupt", " · 按住\($0) 插话") } ?? "")
         case .waiting: return L("Please choose in the DeepDive dialog", "请在 DeepDive 的对话框里选择")
         case .failed: return L("Details are in the DeepDive window", "详情见 DeepDive 窗口")
@@ -172,6 +183,21 @@ struct HUDView: View {
         case .failed: .orange
         default: .white
         }
+    }
+}
+
+/// As wide as its content wants within a range, and then as tall as the wrapped text needs at that width.
+struct FittedWidth: Layout {
+    var range: ClosedRange<CGFloat>
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let width = min(range.upperBound, max(range.lowerBound, content.sizeThatFits(.unspecified).width.rounded(.up)))
+        return CGSize(width: width, height: content.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
