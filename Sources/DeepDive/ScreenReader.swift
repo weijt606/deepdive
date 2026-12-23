@@ -59,7 +59,7 @@ final class ScreenReader {
     private static let attributes = [
         kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXValueAttribute,
         kAXDescriptionAttribute, "AXPlaceholderValue", kAXPositionAttribute, kAXSizeAttribute,
-        kAXEnabledAttribute, kAXFocusedAttribute, kAXChildrenAttribute,
+        kAXEnabledAttribute, kAXFocusedAttribute, kAXChildrenAttribute, kAXMenuItemMarkCharAttribute,
     ] as CFArray
 
     private static let interactiveRoles: Set<String> = [
@@ -348,7 +348,7 @@ final class ScreenReader {
 
     // MARK: - Traversal
 
-    private struct Attrs {
+    struct Attrs {
         var role = ""
         var subrole: String?
         var title: String?
@@ -359,12 +359,14 @@ final class ScreenReader {
         var enabled = true
         var focused = false
         var children: [AXUIElement] = []
+        /// The character in front of a menu item, such as ✓.
+        var mark: String?
     }
 
     private func fetch(_ el: AXUIElement) -> Attrs? {
         var ref: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(el, Self.attributes, AXCopyMultipleAttributeOptions(rawValue: 0), &ref) == .success,
-              let vals = ref as? [AnyObject], vals.count == 11
+              let vals = ref as? [AnyObject], vals.count == 12
         else { return nil }
         var a = Attrs()
         a.role = Self.asString(vals[0]) ?? ""
@@ -377,6 +379,7 @@ final class ScreenReader {
         a.enabled = (vals[8] as? Bool) ?? true
         a.focused = (vals[9] as? Bool) ?? false
         a.children = (vals[10] as? [AXUIElement]) ?? []
+        a.mark = Self.asString(vals[11])
         return a
     }
 
@@ -410,7 +413,7 @@ final class ScreenReader {
         let label = Self.clean(a.title ?? a.desc ?? "")
         var passText = label.isEmpty ? parentText : label
 
-        if let line = describe(a, label: label, parentText: parentText), let frame = a.frame {
+        if let line = Self.describe(a, label: label, parentText: parentText), let frame = a.frame {
             let id = nextID
             nextID += 1
             let text = a.role == "AXStaticText" ? Self.clean(Self.valueString(a.value) ?? label) : label
@@ -428,7 +431,7 @@ final class ScreenReader {
         }
     }
 
-    private func describe(_ a: Attrs, label: String, parentText: String?) -> String? {
+    static func describe(_ a: Attrs, label: String, parentText: String?) -> String? {
         guard let f = a.frame, f.width >= 1, f.height >= 1 else { return nil }
         let role = a.role
         let kind: String
@@ -463,6 +466,7 @@ final class ScreenReader {
         } else if let ph = a.placeholder, !ph.isEmpty {
             s += " placeholder=\"\(Self.truncate(Self.clean(ph), 60))\""
         }
+        if role == "AXMenuItem" { s += SnapshotFormat.menuMark(a.mark) }
         if a.focused { s += " (focused)" }
         if !a.enabled { s += " (disabled)" }
         return s
