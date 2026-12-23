@@ -15,8 +15,10 @@ import AppKit
     return alert
 }
 
-/// Presses and releases like a person: the release comes a moment later.
-@MainActor func click(_ button: NSButton) {
+/// Presses and releases like a person: once the dialog is up, and the release comes a moment later.
+@MainActor func click(_ button: NSButton) async {
+    // The first dialog can take a while on a busy machine. One that never opens runs into the limit of `check`.
+    while button.window == nil || NSApp.modalWindow !== button.window { try? await Task.sleep(nanoseconds: 20_000_000) }
     for (type, delay) in [(NSEvent.EventType.leftMouseDown, 0.3), (.leftMouseUp, 0.38)] {
         let timer = Timer(timeInterval: delay + .random(in: 0...0.02), repeats: false) { _ in
             MainActor.assumeIsolated {
@@ -52,8 +54,8 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 Task { @MainActor in
     for round in 1...8 {
-        await check("click Answer \(round)", expect: .alertFirstButtonReturn) { alert, _, _ in click(alert.buttons[0]) }
-        await check("click Skip \(round)", expect: .alertSecondButtonReturn) { alert, _, _ in click(alert.buttons[1]) }
+        await check("click Answer \(round)", expect: .alertFirstButtonReturn) { alert, _, _ in await click(alert.buttons[0]) }
+        await check("click Skip \(round)", expect: .alertSecondButtonReturn) { alert, _, _ in await click(alert.buttons[1]) }
     }
     await check("stop while open", expect: .stop) { _, _, task in
         try? await Task.sleep(nanoseconds: 300_000_000)
