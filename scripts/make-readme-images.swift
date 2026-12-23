@@ -2,7 +2,7 @@
 //   assets/how-it-works.{en,zh}.png       what DeepDive reads and what the model decides
 //   assets/app-at-a-glance.{en,zh}.png    the API settings panel and the status bar states
 // Run from the repository root:
-//   DEEPDIVE_SNAPSHOTS=/tmp/deepdive-ui swift test --filter SnapshotTests
+//   for l in en zh; do DEEPDIVE_UI_LANG=$l DEEPDIVE_SNAPSHOTS=/tmp/deepdive-ui/$l swift test --filter SnapshotTests; done
 //   swift scripts/make-readme-images.swift /tmp/deepdive-ui
 // The window and status bar pictures are the real SwiftUI views rendered with sample data.
 // The committed PNGs were reduced to 256 colours afterwards (about 1.1 MB to 0.45 MB each), for example:
@@ -10,10 +10,11 @@
 import AppKit
 
 guard CommandLine.arguments.count == 2 else {
-    print("usage: swift scripts/make-readme-images.swift <snapshot folder>")
+    print("usage: swift scripts/make-readme-images.swift <folder with en/ and zh/ snapshots>")
     exit(2)
 }
-let snapshots = CommandLine.arguments[1] + "/"
+/// The snapshots in the language of the picture being drawn.
+var snapshots = ""
 let output = "assets/"
 
 struct Text {
@@ -249,13 +250,14 @@ func appAtAGlance(_ t: Text, _ lang: String) {
     c.text(t.setupSteps, 98, 300 + height + 22, font(22), muted, width: 740)
 
     var y: CGFloat = 236
-    let x: CGFloat = 880
-    for (file, caption) in zip(["hud-listening.png", "hud-acting.png", "hud-waiting.png", "hud-done.png"], t.states) {
-        let source = pill(file)
-        let scale: CGFloat = 0.9
+    let x: CGFloat = 760
+    let bars = ["hud-listening.png", "hud-acting.png", "hud-waiting.png", "hud-done.png"].map { ($0, pill($0)) }
+    // One scale for all, so that the widest bar ends before the right margin.
+    let scale = min(0.9, (1600 - 64 - x) / 2 / bars.map(\.1.width).max()!)
+    for ((file, source), caption) in zip(bars, t.states) {
         c.picture(image(file), in: NSRect(x: x, y: y, width: source.width * 2 * scale, height: source.height * 2 * scale),
                   radius: source.height * scale, from: source)
-        c.text(caption, x + 4, y + 104, font(22), muted, width: 680)
+        c.text(caption, x + 4, y + source.height * 2 * scale + 8, font(22), muted, width: 680)
         y += 140
     }
     c.box(NSRect(x: x, y: y + 6, width: 500, height: 58), 16, fill: hex(0xffffff, 0.06), stroke: hex(0xffffff, 0.16))
@@ -265,6 +267,7 @@ func appAtAGlance(_ t: Text, _ lang: String) {
 
 _ = NSApplication.shared
 for (text, lang) in [(en, "en"), (zh, "zh")] {
+    snapshots = CommandLine.arguments[1] + "/\(lang)/"
     howItWorks(text, lang)
     appAtAGlance(text, lang)
 }
