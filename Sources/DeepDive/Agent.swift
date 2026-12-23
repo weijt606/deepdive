@@ -141,6 +141,8 @@ final class Agent {
 
             messages.append(cleaned(reply))
             if let text = reply["content"]?.string.map(Self.stripThinking), !text.isEmpty {
+                // The live text is throttled, so its end may be missing; it stays up while the step runs.
+                host?.showThought(text)
                 log(.dim, "💭 " + text)
             }
 

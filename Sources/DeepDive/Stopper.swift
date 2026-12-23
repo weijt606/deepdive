@@ -10,6 +10,8 @@ final class Stopper {
     fileprivate var tap: CFMachPort?
     fileprivate var talk: TalkKeyDetector?
     var onStop: (() -> Void)?
+    /// Called on the main thread when the stop key is pressed while no task is running.
+    var onIdleStop: (() -> Void)?
     /// Called on the main thread with hold-to-talk events.
     var onTalk: ((TalkKeyDetector.Event) -> Void)?
 
@@ -29,15 +31,18 @@ final class Stopper {
     /// When the last stop was asked for (system uptime), until the agent reports that it stopped.
     private var stopRequestedAt: TimeInterval?
 
-    func stop() {
+    /// Returns whether a task was running.
+    @discardableResult
+    func stop() -> Bool {
         lock.lock()
         let cancel = cancelCurrent
         cancelCurrent = nil
         if cancel != nil { stopRequestedAt = ProcessInfo.processInfo.systemUptime }
         lock.unlock()
-        guard let cancel else { return }
+        guard let cancel else { return false }
         cancel()
         onStop?()
+        return true
     }
 
     /// Milliseconds since the stop was asked for, once; nil if the task was not stopped by the hotkey or Stop button.
@@ -86,7 +91,7 @@ final class Stopper {
         if type == .keyDown {
             talkEvent = talk?.keyDown()
             if code == 53, event.flags.contains(.maskControl), event.flags.contains(.maskAlternate) {
-                stop()
+                if !stop() { onIdleStop?() }
             }
         } else if type == .flagsChanged {
             talkEvent = talk?.flagsChanged(keyCode: code, flags: event.flags, time: ProcessInfo.processInfo.systemUptime)

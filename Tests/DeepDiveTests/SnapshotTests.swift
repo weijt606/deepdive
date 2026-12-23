@@ -99,6 +99,16 @@ struct SnapshotTests {
         }
         model.preview(hud: .thinking, thought: "备忘录已经打开，接下来点击新建笔记按钮，然后输入内容")
         try render(HUDView(model: model).background(Color(white: 0.85)), size: HUDController.size, name: "hud-thinking-live")
+        model.preview(hud: .acting("点击 [76] Button \"New Note\""), thought: "备忘录已经打开，接下来新建一条笔记")
+        try render(HUDView(model: model).background(Color(white: 0.85)), size: HUDController.size, name: "hud-acting-live")
+        let spoken = String(repeating: "打开备忘录新建一条笔记，", count: 9) + "最后写上明天买牛奶"
+        model.preview(hud: .listening(spoken), level: 0.7)
+        try render(HUDView(model: model).background(Color(white: 0.85)), size: HUDController.size, name: "hud-listening-long")
+        let reply = "明天有三个安排：\n- 10:00 产品周会，会议室 A\n- 14:30 和设计对齐新图标\n- 18:00 健身\n下午两点之前没有别的事，可以安排专注时间。"
+        model.preview(hud: .done(reply))
+        try render(HUDView(model: model).background(Color(white: 0.85)), size: HUDController.size, name: "hud-reply")
+        model.preview(hud: .done(AppModel.reply(String(repeating: "很长的回复也不能超出面板。", count: 60))))
+        try render(HUDView(model: model).background(Color(white: 0.85)), size: HUDController.size, name: "hud-reply-long")
     }
 
     static let sampleHistory: [HistoryEntry] = {

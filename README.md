@@ -72,7 +72,7 @@ Press **⌃⌥Esc** (Control+Option+Esc) or click **Stop** at any time.
 
 **5. Or just say it**
 
-In any app, **hold the right Option key**, say the task, and let go. A floating status bar at the bottom of the screen shows a live level meter and what DeepDive heard; when you release the key, the task runs. You can also click 🎙 in the DeepDive window or use the menu bar icon.
+In any app, **hold the right Option key**, say the task, and let go. A floating status bar at the top of the screen shows a live level meter and what DeepDive heard; when you release the key, the task runs. You can also click 🎙 in the DeepDive window or use the menu bar icon.
 
 - Pick the recognition language from the 🌐 menu at the top of the window (Mandarin, Taiwanese Mandarin, Cantonese, English).
 - The status bar stays with you while the task runs, in whatever app you are in: thinking (with the model's reply as it arrives), the current step, waiting for your confirmation, done, or what went wrong. Press **⌃⌥Esc** to stop.
@@ -80,7 +80,7 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 - Speech is recognized **on your Mac only**. DeepDive refuses to record if your Mac has no on-device model for the language. To get one, turn on Dictation in System Settings → Keyboard and choose the language. Check with `deepdive --voice`.
 - macOS asks for **Microphone** and **Speech Recognition** permission the first time.
 - **Interrupt at any time:** hold the key while a task is running, and DeepDive stops and listens. Say the new instruction (for example "no, put it in Reminders instead") and it continues from there. Typing into the window while a task runs works the same way.
-- For tasks you spoke, DeepDive answers with short fixed phrases ("On it", "Done", "Please confirm"). It never reads screen content aloud. Pick the voice in the ⋯ menu under **Reply Voice**; the voices that come with macOS are basic, better ones are free downloads in System Settings (**Download More Voices…**).
+- **DeepDive answers in text, on the screen,** and makes no sound: what it is doing while it works, then its reply, which stays up long enough to read (⌃⌥Esc closes it; a very long one is cut there, and the window has all of it). If you also want to hear short fixed phrases ("On it", "Done", "Please confirm"), set `DEEPDIVE_SPEAK=auto` and pick a voice in the ⋯ menu under **Reply Voice**. Replies and screen content are never read aloud.
 
 ### The app at a glance
 
@@ -89,7 +89,7 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 <sub>Rendered from the app's views with sample data. The interface is in Chinese for now (see [#1](https://github.com/weijt606/deepdive/issues/1)).</sub>
 
 - **Window:** status and language at the top, the setup checklist when something is missing, the conversation (your tasks, each step, the result), and an input bar with a microphone button. While a task runs, typing a new instruction interrupts it.
-- **Status bar:** a click-through bar at the bottom of the screen. It never takes focus or clicks, and it is never part of a screenshot sent to the model.
+- **Status bar:** a click-through bar at the top centre of the screen, where DeepDive also answers you. It never takes focus or clicks, and it is never part of a screenshot sent to the model.
 - **Menu bar icon:** shows whether DeepDive is ready, listening or working, and lets you start talking, stop a task or reopen the window. Closing the window keeps DeepDive running in the menu bar.
 - **Quick panel:** choose **Quick Panel** in the menu bar menu for a small floating panel with a task field, the microphone, the current step, a stop button and your latest tasks. It never takes the app you are in out of the front: it has keyboard focus only while you type, and gives it back before the task starts. To run DeepDive from the menu bar only, without a Dock icon, turn on **Show only in the menu bar** in **Privacy & Safety** (in the ⋯ menu or the menu bar menu).
 - **Task history:** **Task History** lists past tasks with how each ended, when, how long it took and how many steps. It is stored only on your Mac, without screen content, model answers or text typed for you. Clear it with **Clear History**, or turn it off in **Privacy & Safety**.
@@ -163,8 +163,8 @@ The model, address and API key are easiest to set in the app (⌘,). Everything 
 | `DEEPDIVE_VOICE` | `1`/`0`: voice input (default on) |
 | `DEEPDIVE_VOICE_LANG` | Recognition language, such as `zh-CN` or `en-US`. Default: your system language. The 🌐 menu in the window overrides it and is remembered; its "reset" entry goes back to this setting |
 | `DEEPDIVE_TALK_KEY` | Hold-to-talk key: `right_option` (default), `right_command` or `off` |
-| `DEEPDIVE_SPEAK` | Spoken feedback: `auto` (only for spoken tasks, default), `on` or `off` |
-| `DEEPDIVE_VOICE_CONFIRM` | `1` lets you confirm a risky action in a spoken task by saying "yes" / "确认". Off by default. The dialog is still shown; silence, unclear speech or any other answer cancels. The microphone hears any sound, so a video saying "yes" would count: leave this off if audio is playing |
+| `DEEPDIVE_SPEAK` | Short spoken phrases in addition to the text on the screen: `off` (default), `auto` (only for spoken tasks) or `on` |
+| `DEEPDIVE_VOICE_CONFIRM` | `1` lets you confirm a risky action in a spoken task by saying "yes" / "确认". Off by default. The dialog is still shown; you have eight seconds to answer (five after a spoken prompt), and silence, unclear speech or any other answer cancels. The microphone hears any sound, so a video saying "yes" would count: leave this off if audio is playing |
 
 **Permissions.** Accessibility is required. Microphone and Speech Recognition are only needed for voice. Screen & System Audio Recording is only needed when screenshots are enabled; without it, DeepDive does not offer the screenshot tools to the model.
 
@@ -196,7 +196,7 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 - [x] Global push-to-talk hotkey that works from any app
 - [x] Interrupt mid-task: speaking stops the current step and merges the new instruction instead of starting over
 - [x] Wait for the interface to settle with `AXObserver` instead of fixed sleeps ([#10](https://github.com/weijt606/deepdive/issues/10)); refreshing only the changed part of the screen is still open
-- [x] Short spoken feedback with fixed phrases ("On it", "Done") and an off switch
+- [x] Replies as text on the screen; short spoken phrases ("On it", "Done") are opt-in
 - [x] Voice confirmation for risky actions (opt-in; button confirmation stays the default)
 
 ### 0.2.0: Reliability

@@ -533,7 +533,31 @@ final class ScreenReader {
         else { return nil }
         var pid: pid_t = 0
         AXUIElementGetPid(hit, &pid)
+        // DeepDive's status bar lets clicks through but can still answer here. What counts is the window that a
+        // click would reach: if that is DeepDive's too (a dialog, the quick panel), the point stays covered.
+        if pid == getpid(), let owner = clickOwner(at: point), owner != pid {
+            var below: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(owner), Float(point.x), Float(point.y), &below) == .success,
+                  let below
+            else { return nil }
+            return (below, owner)
+        }
         return (hit, pid)
+    }
+
+    /// The app whose window would receive a mouse click at a screen point (origin at the top left).
+    static func clickOwner(at point: CGPoint) -> pid_t? {
+        let find: @MainActor () -> Int = {
+            guard let primary = NSScreen.screens.first else { return 0 }
+            return NSWindow.windowNumber(at: NSPoint(x: point.x, y: primary.frame.maxY - point.y), belowWindowWithWindowNumber: 0)
+        }
+        let number = Thread.isMainThread
+            ? MainActor.assumeIsolated { find() }
+            : DispatchQueue.main.sync { MainActor.assumeIsolated { find() } }
+        guard number > 0,
+              let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) as? [[String: Any]]
+        else { return nil }
+        return (info.first?[kCGWindowOwnerPID as String] as? Int).map(pid_t.init)
     }
 
     /// Role, subrole and all the human-readable text of an element (title, description, placeholder, help).

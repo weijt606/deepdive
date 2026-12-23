@@ -68,6 +68,7 @@ final class PanelController {
     }
 
     var isVisible: Bool { panel.isVisible }
+    var frameIfVisible: NSRect? { panel.isVisible ? panel.frame : nil }
 
     /// Shows the panel under the menu bar, near the mouse (which is at the menu bar icon after a click there).
     /// With `typing`, it takes keyboard focus so the user can type right away; the active app stays active.
