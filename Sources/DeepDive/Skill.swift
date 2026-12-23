@@ -66,6 +66,12 @@ struct Skill: Codable, Equatable, Identifiable {
     var steps: [SkillStep]
     var created: Date
 
+    /// A name as it may be stored: trimmed, without secrets, at most `maxNameLength` long. Nil if nothing is left.
+    static func cleanName(_ name: String) -> String? {
+        let clean = Policy.redact(name.trimmingCharacters(in: .whitespacesAndNewlines))
+        return clean.isEmpty ? nil : String(clean.prefix(maxNameLength))
+    }
+
     /// The task with the parameters filled in. One pass, so a value that contains `{…}` stays as typed.
     /// A parameter without a value keeps its placeholder.
     func filledTask(_ values: [String: String]) -> String {
@@ -144,9 +150,8 @@ struct SkillDraft: Equatable {
             }
             clean.add(step)
         }
-        let title = Policy.redact(name.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard !title.isEmpty, clean.isWorthSaving else { return nil }
-        return Skill(name: String(title.prefix(Skill.maxNameLength)),
+        guard let title = Skill.cleanName(name), clean.isWorthSaving else { return nil }
+        return Skill(name: title,
                      task: String(Policy.redact(template.trimmingCharacters(in: .whitespacesAndNewlines)).prefix(2000)),
                      parameters: parameters, steps: clean.steps.map(\.step), created: now)
     }
@@ -292,7 +297,8 @@ final class SkillStore: ObservableObject {
     func save(_ skill: Skill) -> Bool {
         if let folder {
             let fm = FileManager.default
-            let url = folder.appendingPathComponent(skill.id.uuidString + ".json")
+            // A file that was renamed in the Finder keeps its name; a second one with the same id would hide it.
+            let url = files[skill.id] ?? folder.appendingPathComponent(skill.id.uuidString + ".json")
             do {
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 try Self.encode(skill).write(to: url, options: .atomic)
@@ -304,6 +310,14 @@ final class SkillStore: ObservableObject {
         }
         skills = Self.sorted(skills.filter { $0.id != skill.id } + [skill])
         return true
+    }
+
+    /// Returns false if the name is empty or the file cannot be written; the skill then keeps its name.
+    func rename(_ skill: Skill, to name: String) -> Bool {
+        guard let name = Skill.cleanName(name), var renamed = skills.first(where: { $0.id == skill.id }) else { return false }
+        if name == renamed.name { return true }
+        renamed.name = name
+        return save(renamed)
     }
 
     func delete(_ skill: Skill) -> Bool {
