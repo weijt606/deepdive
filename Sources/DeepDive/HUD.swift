@@ -18,14 +18,14 @@ enum HUDState: Equatable {
     case failed(String)
 }
 
-/// A click-through panel at the top centre of the screen: DeepDive answers here, in text. It never takes focus or mouse clicks, and it is not part of
-/// any screenshot DeepDive sends (screenshots capture only the target window).
+/// A click-through panel at the top centre of the screen: DeepDive answers here, in text. It never takes focus
+/// or mouse clicks, and it is not part of any screenshot DeepDive sends (screenshots capture only the target window).
 @MainActor
 final class HUDController {
     private let panel: NSPanel
     private weak var model: AppModel?
     private var cancellable: AnyCancellable?
-    static let size = NSSize(width: 620, height: 240)
+    nonisolated static let size = NSSize(width: 620, height: 240)
 
     init(model: AppModel) {
         self.model = model
@@ -58,9 +58,19 @@ final class HUDController {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
-            panel.setFrameOrigin(NSPoint(x: frame.midX - Self.size.width / 2, y: frame.maxY - Self.size.height))
+            panel.setFrameOrigin(Self.origin(in: frame, below: model?.panel?.frameIfVisible))
         }
         panel.orderFrontRegardless()
+    }
+
+    /// Top centre of the screen, or just below the quick panel if that is in the way.
+    nonisolated static func origin(in screen: NSRect, below quickPanel: NSRect?) -> NSPoint {
+        var frame = NSRect(x: screen.midX - size.width / 2, y: screen.maxY - size.height, width: size.width, height: size.height)
+        if let quickPanel, quickPanel.intersects(frame) {
+            let y = quickPanel.minY - size.height
+            if y >= screen.minY { frame.origin.y = y }
+        }
+        return frame.origin
     }
 
     private func hide() {
@@ -169,6 +179,8 @@ struct HUDView: View {
         case .acting(let step) where !model.thought.isEmpty: return step
         case .thinking, .acting: return L("⌃⌥Esc to stop", "⌃⌥Esc 停止") + (talk.map { L(" · hold \($0) to interrupt", " · 按住\($0) 插话") } ?? "")
         case .waiting: return L("Please choose in the DeepDive dialog", "请在 DeepDive 的对话框里选择")
+        case .done(let reply) where AppModel.readingTime(reply) > 12:
+            return L("⌃⌥Esc to close · full text in the DeepDive window", "⌃⌥Esc 关闭 · 全文在 DeepDive 窗口")
         case .failed: return L("Details are in the DeepDive window", "详情见 DeepDive 窗口")
         default: return nil
         }

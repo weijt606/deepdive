@@ -207,7 +207,17 @@ struct SpokenFeedbackTests {
         #expect(AppModel.readingTime("完成") == 5)
         let some = AppModel.readingTime(String(repeating: "字", count: 50))
         #expect(some > 9 && some < 12)
-        #expect(AppModel.readingTime(String(repeating: "字", count: 400)) == 20)
+        // Ten full lines of Chinese must be readable: at least 7 characters a second would be too fast.
+        #expect(AppModel.readingTime(String(repeating: "字", count: 300)) >= 300.0 / 7)
+        #expect(AppModel.readingTime(String(repeating: "字", count: 400)) == 45)
+    }
+
+    @Test func theStatusBarAvoidsTheQuickPanel() {
+        let screen = NSRect(x: 0, y: 0, width: 1500, height: 900)
+        let top = HUDController.origin(in: screen, below: nil)
+        #expect(top == NSPoint(x: 440, y: 660))
+        #expect(HUDController.origin(in: screen, below: NSRect(x: 1100, y: 600, width: 360, height: 290)) == top)
+        #expect(HUDController.origin(in: screen, below: NSRect(x: 600, y: 600, width: 360, height: 290)) == NSPoint(x: 440, y: 360))
     }
 
     @Test func loudnessIsClamped() {

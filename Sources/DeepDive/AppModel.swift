@@ -208,6 +208,9 @@ final class AppModel: ObservableObject, AgentHost {
                 self?.addLog(.warn, L("Stop requested, stopping…", "收到停止指令，正在停止…"))
             }
         }
+        Stopper.shared.onIdleStop = { [weak self] in
+            MainActor.assumeIsolated { self?.dismissMessage() }
+        }
         Stopper.shared.onTalk = { [weak self] event in
             MainActor.assumeIsolated { self?.talkKey(event) }
         }
@@ -519,11 +522,12 @@ final class AppModel: ObservableObject, AgentHost {
         return joined.count > limit ? String(joined.prefix(limit - 1)) + "…" : joined
     }
 
-    /// How long a reply stays on the screen: longer texts stay longer, between 5 and 20 seconds.
+    /// How long a reply stays on the screen: longer texts stay longer, between 5 and 45 seconds
+    /// (⌃⌥Esc closes it earlier).
     /// A Chinese character takes about as long to read as half an English word.
     nonisolated static func readingTime(_ text: String) -> Double {
         let units = text.unicodeScalars.reduce(0.0) { $0 + ($1.value >= 0x2E80 ? 0.16 : 0.055) }
-        return min(20, max(5, 2.5 + units))
+        return min(45, max(5, 2.5 + units))
     }
 
     /// First line of a message, shortened for the status bar.
@@ -586,6 +590,15 @@ final class AppModel: ObservableObject, AgentHost {
         Task {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             if hudID == id { hud = .hidden }
+        }
+    }
+
+    /// Closes a finished task's message.
+    private func dismissMessage() {
+        guard !running else { return }
+        switch hud {
+        case .done, .failed: show(.hidden)
+        default: break
         }
     }
 
@@ -763,6 +776,8 @@ final class AppModel: ObservableObject, AgentHost {
     func confirm(_ what: String) async -> Bool {
         let byVoice = voice.confirmByVoice && (spokenTask || speakingTask) && phase == .idle
             && SpeechInput.availability(language) == .ready
+        // Without a spoken prompt there is the dialog to read first, so allow a little longer.
+        let voiceLimit: Double = speakingTask ? 5 : 8
         if speakingTask && !byVoice { speaker.say(.needConfirm) }
         show(.waiting(L("Please confirm: \(Self.oneLine(what, limit: 60))", "需要你确认：\(Self.oneLine(what, limit: 60))")))
         let previous = NSWorkspace.shared.frontmostApplication
@@ -771,12 +786,12 @@ final class AppModel: ObservableObject, AgentHost {
         alert.alertStyle = .warning
         alert.messageText = L("DeepDive needs your confirmation", "DeepDive 需要你确认")
         alert.informativeText = L("About to do this: \(what)", "即将执行：\(what)")
-            + (byVoice ? L("\n\nYou can also just say “yes” or “确认”. Silence, an unclear answer or anything else cancels.", "\n\n也可以直接说“确认”或“yes”。不说话、没听清或说别的，都会取消。") : "")
+            + (byVoice ? L("\n\nYou can also just say “yes” or “确认” within \(Int(voiceLimit)) seconds. Silence, an unclear answer or anything else cancels.", "\n\n也可以在 \(Int(voiceLimit)) 秒内直接说“确认”或“yes”。不说话、没听清或说别的，都会取消。") : "")
         alert.addButton(withTitle: L("Cancel", "取消"))  // default (Return) is the safe choice
         alert.addButton(withTitle: L("Go Ahead", "执行"))
         // The dialog stays the source of truth: a voice answer only presses one of its buttons.
         let dialog = AlertRunner(alert)
-        let listener = byVoice ? listenForConfirmation(dialog) : nil
+        let listener = byVoice ? listenForConfirmation(dialog, limit: voiceLimit) : nil
         let response = await dialog.run(onCancel: .alertFirstButtonReturn)
         listener?.cancel()
         if byVoice {
@@ -795,15 +810,15 @@ final class AppModel: ObservableObject, AgentHost {
     /// Listens for at most eight seconds (five after a spoken prompt) and then answers the open dialog:
     /// "Go Ahead" only for a clear "确认" / "yes", "Cancel" for everything else, silence included.
     /// The user can still click a button at any time; the first answer wins.
-    private func listenForConfirmation(_ dialog: AlertRunner) -> Task<Void, Never> {
+    private func listenForConfirmation(_ dialog: AlertRunner, limit: Double) -> Task<Void, Never> {
         // From the prompt on, the talk key must not start a second recording.
         confirmingByVoice = true
         return Task { @MainActor in
-            let prompted = speakingTask
-            if prompted { await speaker.sayAndWait(.confirmByVoice) }
+            if speakingTask { await speaker.sayAndWait(.confirmByVoice) }
             guard !Task.isCancelled else { return }
             var heard = ""
             var lastChange = Date()
+            var ready = false
             do {
                 try speech.start(
                     language: language,
@@ -812,14 +827,18 @@ final class AppModel: ObservableObject, AgentHost {
                         lastChange = Date()
                         self.show(.waiting(L("Listening: \(Self.oneLine(text, limit: 40))", "正在听：\(Self.oneLine(text, limit: 40))")))
                     },
-                    onLevels: { self.waveform.add($0) })
+                    onLevels: { levels in
+                        // As with a task: ask for the answer only once the microphone delivers sound.
+                        if !ready {
+                            ready = true
+                            self.show(.waiting(L("Say “yes” to go ahead, or use the buttons in the dialog", "请说“确认”执行，或点对话框里的按钮")))
+                        }
+                        self.waveform.add(levels)
+                    })
             } catch {
                 return
             }
-            show(.waiting(L("Say “yes” to go ahead, or use the buttons in the dialog", "请说“确认”执行，或点对话框里的按钮")))
             let started = Date()
-            // Without a spoken prompt there is the dialog to read first, so allow a little longer.
-            let limit: Double = prompted ? 5 : 8
             // Stop at the limit, or once the answer has been quiet for a moment.
             while !Task.isCancelled, Date().timeIntervalSince(started) < limit,
                   heard.isEmpty || Date().timeIntervalSince(lastChange) < 0.8

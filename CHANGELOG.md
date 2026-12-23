@@ -10,7 +10,7 @@ Asks before it touches a new app, speaks English, and fixes a missing confirmati
 - Fixed: mouse clicks on the buttons of DeepDive's dialogs (questions, confirmations, per-app consent) were often ignored
 - Voice: the first words are no longer cut off as easily. The recognizer and audio system are loaded at launch, the microphone turns on 0.15 s after the talk key goes down (was 0.25 s), and the status bar says "Listening" only once sound arrives. The log records how long the microphone took
 - Fewer dialogs: a short search on Google, Bing or Baidu opens without asking (only the plain results page, never with anything that looks like a credential), and the model can open Finder directly instead of through Spotlight
-- DeepDive answers in text on the screen instead of speaking. The status bar is now at the top centre; it shows what the model says about the current step, and at the end its whole reply (up to ten lines) for as long as it takes to read
+- DeepDive answers in text on the screen instead of speaking. The status bar is now at the top centre; it shows what the model says about the current step, and at the end its whole reply (up to ten lines) for as long as it takes to read (⌃⌥Esc closes it)
 - Spoken phrases are off by default. `DEEPDIVE_SPEAK=auto` turns them on, now in a calmer, male voice when one is installed; pick another in the ⋯ menu under Reply Voice
 - Voice confirmation (`DEEPDIVE_VOICE_CONFIRM=1`) works without spoken phrases: the prompt is on the screen and DeepDive listens for up to eight seconds
 - The status bar shows a moving waveform of the microphone input, also while a spoken confirmation is heard (five bars with Reduce Motion on)

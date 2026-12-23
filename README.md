@@ -80,7 +80,7 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 - Speech is recognized **on your Mac only**. DeepDive refuses to record if your Mac has no on-device model for the language. To get one, turn on Dictation in System Settings → Keyboard and choose the language. Check with `deepdive --voice`.
 - macOS asks for **Microphone** and **Speech Recognition** permission the first time.
 - **Interrupt at any time:** hold the key while a task is running, and DeepDive stops and listens. Say the new instruction (for example "no, put it in Reminders instead") and it continues from there. Typing into the window while a task runs works the same way.
-- **DeepDive answers in text, on the screen,** and makes no sound: what it is doing while it works, then its reply, which stays up long enough to read (a very long one is cut there; the window has all of it). If you also want to hear short fixed phrases ("On it", "Done", "Please confirm"), set `DEEPDIVE_SPEAK=auto` and pick a voice in the ⋯ menu under **Reply Voice**. Replies and screen content are never read aloud.
+- **DeepDive answers in text, on the screen,** and makes no sound: what it is doing while it works, then its reply, which stays up long enough to read (⌃⌥Esc closes it; a very long one is cut there, and the window has all of it). If you also want to hear short fixed phrases ("On it", "Done", "Please confirm"), set `DEEPDIVE_SPEAK=auto` and pick a voice in the ⋯ menu under **Reply Voice**. Replies and screen content are never read aloud.
 
 ### The app at a glance
 
@@ -163,7 +163,7 @@ The model, address and API key are easiest to set in the app (⌘,). Everything 
 | `DEEPDIVE_VOICE_LANG` | Recognition language, such as `zh-CN` or `en-US`. Default: your system language. The 🌐 menu in the window overrides it and is remembered; its "reset" entry goes back to this setting |
 | `DEEPDIVE_TALK_KEY` | Hold-to-talk key: `right_option` (default), `right_command` or `off` |
 | `DEEPDIVE_SPEAK` | Short spoken phrases in addition to the text on the screen: `off` (default), `auto` (only for spoken tasks) or `on` |
-| `DEEPDIVE_VOICE_CONFIRM` | `1` lets you confirm a risky action in a spoken task by saying "yes" / "确认". Off by default. The dialog is still shown; silence, unclear speech or any other answer cancels. The microphone hears any sound, so a video saying "yes" would count: leave this off if audio is playing |
+| `DEEPDIVE_VOICE_CONFIRM` | `1` lets you confirm a risky action in a spoken task by saying "yes" / "确认". Off by default. The dialog is still shown; you have eight seconds to answer (five after a spoken prompt), and silence, unclear speech or any other answer cancels. The microphone hears any sound, so a video saying "yes" would count: leave this off if audio is playing |
 
 **Permissions.** Accessibility is required. Microphone and Speech Recognition are only needed for voice. Screen & System Audio Recording is only needed when screenshots are enabled; without it, DeepDive does not offer the screenshot tools to the model.
 
