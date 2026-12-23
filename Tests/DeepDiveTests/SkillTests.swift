@@ -75,6 +75,13 @@ struct SkillTests {
         #expect(try await record([("click", ["element_id": 1])])?.steps.map(\.step) == [.handOff])
     }
 
+    @Test func switchingACheckedMenuItemOffIsLeftToTheModel() async throws {
+        desktop.shown = [("AXMenuItem", "Bold")]
+        #expect(try await record([("click", ["element_id": 1])])?.steps.map(\.step.action) == [.click])
+        desktop.marked = ["Bold"]
+        #expect(try await record([("click", ["element_id": 1])])?.steps.map(\.step) == [.handOff])
+    }
+
     @Test func pageTabsAndRecentFilesAreContent() async throws {
         desktop.shown = [("AXRadioButton", "My bank")]
         desktop.focused = ElementSummary(role: "AXRadioButton", subrole: "AXTabButton")

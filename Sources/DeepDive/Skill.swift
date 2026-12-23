@@ -161,6 +161,7 @@ struct SkillDraft: Equatable {
 enum SkillRecorder {
     /// Controls whose label names a command or a field. Rows, links, text and window titles are content.
     /// Check boxes and disclosure triangles are left out: the same click again could switch them back.
+    /// (So are menu items that were checked, see `skillStep`.)
     static let controlRoles: Set<String> = [
         "AXButton", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXRadioButton",
         "AXTextField", "AXTextArea", "AXComboBox", "AXSlider", "AXIncrementor",
@@ -227,7 +228,7 @@ extension Agent {
             guard let el = args["element_id"]?.int.flatMap({ backend.elements[$0] }) else { return (.handOff, nil) }
             let menus = el.role == "AXMenuItem" ? backend.menuItem(el.element).parentTitles : []
             let subrole = backend.summary(of: el.element).subrole
-            guard subrole != SkillRecorder.passwordField,
+            guard subrole != SkillRecorder.passwordField, !el.isMarked,
                   SkillRecorder.isStorable(role: el.role, subrole: subrole, label: el.label, menus: menus)
             else { return (.handOff, nil) }
             step.role = el.role

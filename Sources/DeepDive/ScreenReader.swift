@@ -9,6 +9,8 @@ struct UIElementInfo {
     let label: String
     let frame: CGRect
     let display: String
+    /// A menu item with a check mark, also when it is on for only part of the selection.
+    var isMarked = false
     var isDisabled: Bool { display.hasSuffix(" (disabled)") }
 }
 
@@ -418,7 +420,8 @@ final class ScreenReader {
             nextID += 1
             let text = a.role == "AXStaticText" ? Self.clean(Self.valueString(a.value) ?? label) : label
             elements[id] = UIElementInfo(
-                id: id, pid: lastPID ?? 0, element: ElementHandle(raw: el), role: a.role, label: text, frame: frame, display: "[\(id)] \(line)")
+                id: id, pid: lastPID ?? 0, element: ElementHandle(raw: el), role: a.role, label: text, frame: frame, display: "[\(id)] \(line)",
+                isMarked: a.role == "AXMenuItem" && !SnapshotFormat.menuMark(a.mark).isEmpty)
             lines.append("[\(id)] \(line)")
             if !text.isEmpty { passText = text }
         }

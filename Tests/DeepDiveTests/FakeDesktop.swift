@@ -31,6 +31,8 @@ final class FakeBackend: DesktopBackend {
     private(set) var lastPageKeys: Set<String>?
     var windowFrame: CGRect? { CGRect(x: 0, y: 0, width: 800, height: 600) }
     var shown: [(role: String, label: String)] = [("AXButton", "New Note")]
+    /// Labels of the menu items that have a check mark.
+    var marked: Set<String> = []
 
     func frontmostPID() -> pid_t? { front.pid }
     func activeApp() -> AppIdentity? { front }
@@ -43,7 +45,8 @@ final class FakeBackend: DesktopBackend {
         elements = [:]
         for (i, e) in shown.enumerated() {
             elements[i + 1] = UIElementInfo(id: i + 1, pid: front.pid, element: ElementHandle(raw: NSNumber(value: i + 1)), role: e.role,
-                                            label: e.label, frame: CGRect(x: 10, y: 10, width: 20, height: 20), display: "[\(i + 1)] \(e.label)")
+                                            label: e.label, frame: CGRect(x: 10, y: 10, width: 20, height: 20), display: "[\(i + 1)] \(e.label)",
+                                            isMarked: marked.contains(e.label))
         }
         afterSnapshot?()
         return ScreenSnapshot(text: "Frontmost app", pid: lastPID, blockedReason: nil)
