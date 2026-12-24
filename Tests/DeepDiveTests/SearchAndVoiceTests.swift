@@ -6,7 +6,7 @@ import Testing
 @Suite("Plain web searches")
 struct PlainSearchTests {
     @Test(arguments: [
-        "https://www.google.com/search?q=swift+testing", "https://google.com/search?q=m3ek",
+        "https://www.google.com/search?q=swift+testing", "https://google.com/search?q=weather",
         "https://www.bing.com/search?q=%E5%A4%A9%E6%B0%94", "https://www.baidu.com/s?wd=%E5%A4%A9%E6%B0%94",
     ])
     func goAhead(_ url: String) throws {
