@@ -30,4 +30,6 @@ jobs:
       - name: Dialog buttons
         run: ./scripts/check-dialogs.sh
       - name: Release build
-        run: swift build -c release
+        run: DEEPDIVE_SIGN_IDENTITY=- ./scripts/build-app.sh
+      - name: The app starts
+        run: ./scripts/check-launch.sh build/DeepDive.app

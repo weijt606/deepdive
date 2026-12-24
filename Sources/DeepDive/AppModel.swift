@@ -220,8 +220,15 @@ final class AppModel: ObservableObject, AgentHost {
         Stopper.shared.onTalk = { [weak self] event in
             MainActor.assumeIsolated { self?.talkKey(event) }
         }
-        hudController = HUDController(model: self)
-        panel = PanelController(model: self)
+        // SwiftUI creates this model in the middle of an update of its own. Giving a window its SwiftUI content
+        // in there crashes at launch in builds made with the macOS 26 SDK, so the panels wait for that to end.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.hudController = HUDController(model: self)
+                self.panel = PanelController(model: self)
+            }
+        }
         refreshSetup()
         if voice.enabled { speech.warmUp(language: language) }
         // Ask for Accessibility once at launch: nothing works without it.

@@ -48,6 +48,7 @@ DEEPDIVE_SNAPSHOTS=/tmp/deepdive-ui swift test --filter SnapshotTests   # render
 swift scripts/make-readme-images.swift /tmp/deepdive-ui                 # then redraw the README illustrations in assets/
 ./scripts/check-dialogs.sh    # click the buttons of invisible test dialogs (after changing AlertRunner)
 ./scripts/build-app.sh        # build and sign build/DeepDive.app
+./scripts/check-launch.sh     # start the built app for ten seconds; fails if it quits
 open build/DeepDive.app
 ```
 
