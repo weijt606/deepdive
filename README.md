@@ -86,14 +86,14 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 
 ![The API settings panel, and the status bar while DeepDive listens, acts, waits for confirmation and finishes](./assets/app-at-a-glance.en.png)
 
-<sub>Rendered from the app's views with sample data. The interface is in Chinese for now (see [#1](https://github.com/weijt606/deepdive/issues/1)).</sub>
+<sub>Rendered from the app's views with sample data.</sub>
 
 - **Window:** status and language at the top, the setup checklist when something is missing, the conversation (your tasks, each step, the result), and an input bar with a microphone button. While a task runs, typing a new instruction interrupts it.
 - **Status bar:** a click-through bar at the top centre of the screen, where DeepDive also answers you. It never takes focus or clicks, and it is never part of a screenshot sent to the model.
 - **Menu bar icon:** shows whether DeepDive is ready, listening or working, and lets you start talking, stop a task or reopen the window. Closing the window keeps DeepDive running in the menu bar.
 - **Quick panel:** choose **Quick Panel** in the menu bar menu for a small floating panel with a task field, the microphone, the current step, a stop button and your latest tasks. It never takes the app you are in out of the front: it has keyboard focus only while you type, and gives it back before the task starts. To run DeepDive from the menu bar only, without a Dock icon, turn on **Show only in the menu bar** in **Privacy & Safety** (in the ⋯ menu or the menu bar menu).
 - **Task history:** **Task History** lists past tasks with how each ended, when, how long it took and how many steps. It is stored only on your Mac, without screen content, model answers or text typed for you. Clear it with **Clear History**, or turn it off in **Privacy & Safety**.
-- **Skills:** after a task finishes, **Save as Skill…** keeps its steps. Run it again from **Skills…** with new text. Steps that fit the screen run without the model; if one does not fit, the model takes over. Confirmations are asked as usual.
+- **Skills:** after a task finishes, **Save as Skill…** keeps its steps. Run it again from **Skills…** with new text, or rename it there. Steps that fit the screen run without the model; if one does not fit, the model takes over. Confirmations are asked as usual.
 
 ## How it works
 

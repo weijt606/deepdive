@@ -75,6 +75,13 @@ struct SkillTests {
         #expect(try await record([("click", ["element_id": 1])])?.steps.map(\.step) == [.handOff])
     }
 
+    @Test func switchingACheckedMenuItemOffIsLeftToTheModel() async throws {
+        desktop.shown = [("AXMenuItem", "Bold")]
+        #expect(try await record([("click", ["element_id": 1])])?.steps.map(\.step.action) == [.click])
+        desktop.marked = ["Bold"]
+        #expect(try await record([("click", ["element_id": 1])])?.steps.map(\.step) == [.handOff])
+    }
+
     @Test func pageTabsAndRecentFilesAreContent() async throws {
         desktop.shown = [("AXRadioButton", "My bank")]
         desktop.focused = ElementSummary(role: "AXRadioButton", subrole: "AXTabButton")
@@ -123,6 +130,40 @@ struct SkillTests {
         let skill = Skill(name: "n", task: "Send {what} to {who}, keep {this} {", parameters: ["what", "who"], steps: [], created: Date())
         #expect(skill.filledTask(["what": "{who}", "who": "Bob"]) == "Send {who} to Bob, keep {this} {")
         #expect(skill.filledTask(["who": "Bob"]) == "Send {what} to Bob, keep {this} {")
+    }
+
+    @Test @MainActor func renaming() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("deepdive-skills-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = SkillStore(folder: folder)
+        let skill = Skill(name: "Note", task: "t", parameters: ["p"], steps: [SkillStep(action: .openApp, value: "Notes")], created: Date(timeIntervalSince1970: 1000))
+        #expect(first.save(skill))
+        #expect(first.save(Skill(name: "Other", task: "t", parameters: [], steps: [], created: Date())))
+        // The user gave the file a name of its own in the Finder.
+        let file = folder.appendingPathComponent("my note.json")
+        try FileManager.default.moveItem(at: folder.appendingPathComponent(skill.id.uuidString + ".json"), to: file)
+
+        let store = SkillStore(folder: folder)
+        #expect(store.rename(skill, to: "  Zettel \n"))
+        #expect(store.skills.map(\.name) == ["Other", "Zettel"])
+        // Only the name changed, in the same file.
+        var expected = skill
+        expected.name = "Zettel"
+        #expect(SkillStore.decode(try Data(contentsOf: file)) == expected)
+        let again = SkillStore(folder: folder)
+        #expect(again.skills.map(\.name) == ["Other", "Zettel"] && again.unreadable == 0)
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+
+        #expect(!store.rename(skill, to: " \n"))
+        #expect(store.skills.map(\.name) == ["Other", "Zettel"])
+        #expect(store.rename(skill, to: String(repeating: "x", count: 200)))
+        #expect(store.skills.last?.name.count == Skill.maxNameLength)
+        #expect(store.rename(skill, to: "use password=hunter2hunter2"))
+        #expect(!String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("hunter2"))
+        // A deleted skill does not come back.
+        #expect(store.delete(skill))
+        #expect(!store.rename(skill, to: "Back"))
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test @MainActor func saveLoadAndDelete() throws {

@@ -6,6 +6,16 @@ import Foundation
 enum SnapshotFormat {
     // MARK: - Menu bar
 
+    /// The state shown by the character in front of a menu item: ✓ (or •) for on, a dash when it is on for only
+    /// part of the selection. The Window menu's ◆ for a minimized window is not a state that a click switches.
+    static func menuMark(_ mark: String?) -> String {
+        switch mark?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" {
+        case "", "◆": ""
+        case "-", "–", "—", "−": " (partly checked)"
+        default: " (checked)"
+        }
+    }
+
     /// At most this many top-level menus are listed.
     static let maxMenus = 16
     static let maxMenuTitle = 24

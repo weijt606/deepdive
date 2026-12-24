@@ -57,6 +57,17 @@ struct SkillReplayTests {
         #expect(request.contains("next: Click Button “Share”"))
     }
 
+    @Test func aCheckedMenuItemIsNotSwitchedOff() async throws {
+        desktop.shown = [("AXMenuItem", "Bold")]
+        let bold = SkillStep(action: .click, app: notes, role: "AXMenuItem", label: "Bold")
+        #expect(try await run([bold]).done == ["press 1"])
+        desktop.actions = []
+        desktop.marked = ["Bold"]
+        let r = try await run([bold])
+        #expect(r.done.isEmpty && r.asked.count == 1)
+        #expect(r.asked.first?.contains("next: Click MenuItem “Bold”") == true)
+    }
+
     @Test func aStepLeftToTheModelGoesToTheModel() async throws {
         let r = try await run([.handOff, Self.clickNew])
         #expect(r.done.isEmpty && r.asked.count == 1)

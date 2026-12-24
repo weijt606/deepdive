@@ -153,13 +153,18 @@ struct SkillsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var open: UUID?
     @State private var toDelete: Skill?
-    @State private var failed = false
+    @State private var problem: String?
+    @State private var renaming: UUID?
+    @State private var newName = ""
+    @FocusState private var nameFocused: Bool
     /// What is filled in for the open skill. Never stored.
     @State private var values: [String: String] = [:]
 
-    init(model: AppModel, open: UUID? = nil) {
+    init(model: AppModel, open: UUID? = nil, renaming: Skill? = nil) {
         self.model = model
         store = model.skills
+        _renaming = State(initialValue: renaming?.id)
+        _newName = State(initialValue: renaming?.name ?? "")
         _open = State(initialValue: open)
     }
 
@@ -188,13 +193,15 @@ struct SkillsView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
             }
             HStack {
-                if failed {
-                    Text(L("The skill could not be deleted.", "技能没能删除。")).foregroundStyle(.red)
+                if let problem {
+                    Text(problem).foregroundStyle(.red)
                 } else if store.unreadable > 0 {
                     Text(L("Files that could not be read: \(store.unreadable)", "有 \(store.unreadable) 个文件无法读取")).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(L("Done", "完成")) { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(L("Done", "完成")) { dismiss() }
+                    // While a name is edited, Return saves the name.
+                    .keyboardShortcut(renaming == nil ? .defaultAction : nil)
             }
         }
         .padding(24)
@@ -202,14 +209,39 @@ struct SkillsView: View {
         .onAppear { store.reload() }
         .confirmationDialog(L("Delete “\(toDelete?.name ?? "")”?", "删除“\(toDelete?.name ?? "")”？"),
                             isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), presenting: toDelete) { skill in
-            Button(L("Delete", "删除"), role: .destructive) { failed = !store.delete(skill) }
+            Button(L("Delete", "删除"), role: .destructive) {
+                problem = store.delete(skill) ? nil : L("The skill could not be deleted.", "技能没能删除。")
+            }
             Button(L("Cancel", "取消"), role: .cancel) {}
         } message: { _ in
             Text(L("This cannot be undone.", "删除后无法恢复。"))
         }
     }
 
+    private func rename(_ skill: Skill) {
+        problem = store.rename(skill, to: newName) ? nil : L("The skill could not be renamed.", "技能没能改名。")
+        if problem == nil { renaming = nil }
+    }
+
+    private func nameEditor(_ skill: Skill) -> some View {
+        HStack {
+            TextField(L("Name", "名称"), text: $newName)
+                .textFieldStyle(.roundedBorder)
+                .focused($nameFocused)
+                .onAppear { nameFocused = true }
+            Button(L("Cancel", "取消")) { renaming = nil; problem = nil }.keyboardShortcut(.cancelAction)
+            Button(L("Save", "保存")) { rename(skill) }
+                .keyboardShortcut(.defaultAction)
+                .disabled(Skill.cleanName(newName) == nil)
+        }
+    }
+
     @ViewBuilder private func row(_ skill: Skill) -> some View {
+        if renaming == skill.id { nameEditor(skill) } else { header(skill) }
+        if open == skill.id { details(skill) }
+    }
+
+    private func header(_ skill: Skill) -> some View {
         HStack {
             Button {
                 open = open == skill.id ? nil : skill.id
@@ -224,35 +256,43 @@ struct SkillsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            Button {
+                newName = skill.name
+                problem = nil
+                renaming = skill.id
+            } label: { Image(systemName: "pencil") }
+                .buttonStyle(.borderless)
+                .help(L("Rename", "改名"))
             Button { toDelete = skill } label: { Image(systemName: "trash") }
                 .buttonStyle(.borderless)
                 .help(L("Delete", "删除"))
         }
-        if open == skill.id {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(skill.task).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                SkillStepList(steps: skill.steps)
-                ForEach(skill.parameters, id: \.self) { name in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(name).font(.callout).lineLimit(1).frame(width: 110, alignment: .leading)
-                        TextField(L("Leave empty to let the model write it", "留空则由模型来写"),
-                                  text: Binding(get: { values[name] ?? "" }, set: { values[name] = $0 }), axis: .vertical)
-                            .lineLimit(1...4)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                }
-                HStack {
-                    Text(L("If a step does not fit the screen, the model takes over.", "某一步和当前屏幕对不上时，由模型接着做。"))
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button(L("Run", "运行")) {
-                        dismiss()
-                        model.run(skill, values: values)
-                    }
-                    .disabled(model.running || !model.canRun)
+    }
+
+    private func details(_ skill: Skill) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(skill.task).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            SkillStepList(steps: skill.steps)
+            ForEach(skill.parameters, id: \.self) { name in
+                HStack(alignment: .firstTextBaseline) {
+                    Text(name).font(.callout).lineLimit(1).frame(width: 110, alignment: .leading)
+                    TextField(L("Leave empty to let the model write it", "留空则由模型来写"),
+                              text: Binding(get: { values[name] ?? "" }, set: { values[name] = $0 }), axis: .vertical)
+                        .lineLimit(1...4)
+                        .textFieldStyle(.roundedBorder)
                 }
             }
-            .padding(.leading, 18)
+            HStack {
+                Text(L("If a step does not fit the screen, the model takes over.", "某一步和当前屏幕对不上时，由模型接着做。"))
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(L("Run", "运行")) {
+                    dismiss()
+                    model.run(skill, values: values)
+                }
+                .disabled(model.running || !model.canRun)
+            }
         }
+        .padding(.leading, 18)
     }
 }

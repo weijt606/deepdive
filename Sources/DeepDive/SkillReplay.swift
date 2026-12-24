@@ -110,7 +110,8 @@ extension Agent {
         if let role = step.role {
             guard SkillRecorder.controlRoles.contains(role) else { return nil }
             let fits = backend.elements.values.filter { $0.role == role && $0.label == step.label ?? "" }
-            guard fits.count == 1, let el = fits.first, !el.isDisabled,
+            // A click on a checked menu item would switch it off; when it was recorded it was not checked.
+            guard fits.count == 1, let el = fits.first, !el.isDisabled, !el.isMarked,
                   backend.summary(of: el.element).subrole != SkillRecorder.passwordField
             else { return nil }
             args["element_id"] = .number(Double(el.id))

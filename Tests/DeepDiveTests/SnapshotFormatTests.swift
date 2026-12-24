@@ -201,3 +201,30 @@ struct WindowToolTests {
         #expect(prompt.contains("focus_window"))
     }
 }
+
+@Suite("Menu item marks")
+struct MenuItemMarkTests {
+    private func line(_ mark: String?, role: String = "AXMenuItem", enabled: Bool = true) -> String? {
+        var a = ScreenReader.Attrs()
+        a.role = role
+        a.title = "Bold"
+        a.frame = CGRect(x: 0, y: 0, width: 100, height: 20)
+        a.enabled = enabled
+        a.mark = mark
+        return ScreenReader.describe(a, label: "Bold", parentText: nil)
+    }
+
+    @Test func aMarkedItemIsChecked() {
+        #expect(line("✓") == "MenuItem \"Bold\" (checked)")
+        #expect(line("•") == "MenuItem \"Bold\" (checked)")
+        #expect(line("✓", enabled: false) == "MenuItem \"Bold\" (checked) (disabled)")
+        #expect(line("-") == "MenuItem \"Bold\" (partly checked)")
+    }
+
+    @Test func otherItemsAreUnchanged() {
+        #expect(line(nil) == "MenuItem \"Bold\"")
+        #expect(line("") == "MenuItem \"Bold\"")
+        #expect(line("◆") == "MenuItem \"Bold\"")
+        #expect(line("✓", role: "AXButton") == "Button \"Bold\"")
+    }
+}
