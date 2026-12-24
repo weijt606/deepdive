@@ -39,6 +39,8 @@ jobs:
         run: swift test
       - name: Build DeepDive.app (Apple silicon and Intel)
         run: DEEPDIVE_UNIVERSAL=1 DEEPDIVE_SIGN_IDENTITY=- ./scripts/build-app.sh
+      - name: The app starts
+        run: ./scripts/check-launch.sh build/DeepDive.app
       - name: Package
         run: |
           mkdir dist
