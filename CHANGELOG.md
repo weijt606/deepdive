@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.1.1 (2026-12-21)
+## 0.1.1 (2026-12-24)
 
 Asks before it touches a new app, speaks English, and fixes a missing confirmation in 0.1.0. Includes everything listed under 0.1.0 in the changelog.
 
