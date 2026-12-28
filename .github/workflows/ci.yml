@@ -31,6 +31,8 @@ jobs:
         run: ./scripts/check-dialogs.sh
       - name: Forms, dragging and drawing in a real window
         run: ./scripts/check-input.sh
+      - name: Speech in a downloaded language
+        run: ./scripts/check-speech.sh
       - name: Release build
         run: DEEPDIVE_SIGN_IDENTITY=- ./scripts/build-app.sh
       - name: The app starts

@@ -113,11 +113,22 @@ case "--voice":
     print(L("Voice: \(v.enabled ? "on" : "off")  Speech language: \(v.language)  Hold-to-talk key: \(v.talkKey.rawValue)  Spoken replies: \(v.speak.rawValue)", "语音：\(v.enabled ? "开" : "关")  识别语言：\(v.language)  按住说话键：\(v.talkKey.rawValue)  语音播报：\(v.speak.rawValue)"))
     if v.enabled {
         let recognizer = SFSpeechRecognizer(locale: Locale(identifier: v.language))
-        if recognizer == nil {
+        let answer = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var model = SpeechModels.State.unavailable
+        Task.detached {
+            model = await SpeechModels.currentState(v.language)
+            answer.signal()
+        }
+        answer.wait()
+        let availability = SpeechInput.availability(dictation: recognizer?.supportsOnDeviceRecognition, model: model)
+        if availability == .unsupported {
             UI.error(L("macOS has no speech recognition for \(v.language).", "系统不支持 \(v.language) 的语音识别。"))
             exit(1)
-        } else if recognizer?.supportsOnDeviceRecognition == true {
+        } else if availability == .ready {
             UI.success(L("On-device recognition is available; recordings never leave this Mac.", "本机离线识别可用，录音不会离开这台 Mac。"))
+        } else if availability != .noOnDeviceModel {
+            UI.warn(L("The speech model for \(v.language) is not on this Mac yet. Click Download in the DeepDive window.", "这台 Mac 还没有 \(v.language) 的语音模型：请在 DeepDive 窗口里点“下载”。"))
+            exit(2)
         } else {
             UI.warn(L("No on-device speech model for \(v.language) yet: turn on Dictation in System Settings → Keyboard → Dictation and choose this language.", "还没有 \(v.language) 的离线识别模型：在 系统设置 → 键盘 → 听写 里打开听写并选择这个语言。"))
             exit(2)

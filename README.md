@@ -77,7 +77,7 @@ In any app, **hold the right Option key**, say the task, and let go. A floating 
 - Pick the recognition language from the 🌐 menu at the top of the window (Mandarin, Taiwanese Mandarin, Cantonese, English).
 - The status bar stays with you while the task runs, in whatever app you are in: thinking (with the model's reply as it arrives), the current step, waiting for your confirmation, done, or what went wrong. Press **⌃⌥Esc** to stop.
 
-- Speech is recognized **on your Mac only**. DeepDive refuses to record if your Mac has no on-device model for the language. To get one, turn on Dictation in System Settings → Keyboard and choose the language. Check with `deepdive --voice`.
+- Speech is recognized **on your Mac only**. DeepDive refuses to record if your Mac has no on-device model for the language. On macOS 26 and later, click **Download** in the setup list of the DeepDive window; the model comes from Apple. On older versions, turn on Dictation in System Settings → Keyboard and choose the language. Check with `deepdive --voice`.
 - macOS asks for **Microphone** and **Speech Recognition** permission the first time.
 - **Interrupt at any time:** hold the key while a task is running, and DeepDive stops and listens. Say the new instruction (for example "no, put it in Reminders instead") and it continues from there. Typing into the window while a task runs works the same way.
 - **DeepDive answers in text, on the screen,** and makes no sound: what it is doing while it works, then its reply, which stays up long enough to read (⌃⌥Esc closes it; a very long one is cut there, and the window has all of it). If you also want to hear short fixed phrases ("On it", "Done", "Please confirm"), set `DEEPDIVE_SPEAK=auto` and pick a voice in the ⋯ menu under **Reply Voice**. Replies and screen content are never read aloud.
@@ -130,7 +130,7 @@ These safeguards reduce risk but cannot remove it. Read [PRIVACY.md](PRIVACY.md)
 - A Mac with Apple silicon or Intel: `build-app.sh` builds for the Mac it runs on
 - Xcode (Swift 6) to build
 - An internet connection and an API key from DeepSeek or another OpenAI-compatible provider whose model supports tool calling
-- For voice (optional): a microphone, and an on-device speech model for your language, installed through System Settings → Keyboard → Dictation. macOS offers on-device models on Apple silicon Macs; on Intel Macs they may be missing, and voice is then unavailable: DeepDive never falls back to server recognition. Run `deepdive --voice` to check your Mac
+- For voice (optional): a microphone, and an on-device speech model for your language: DeepDive downloads it on macOS 26 and later, older versions install it through System Settings → Keyboard → Dictation. macOS offers on-device models on Apple silicon Macs; on Intel Macs they may be missing, and voice is then unavailable: DeepDive never falls back to server recognition. Run `deepdive --voice` to check your Mac
 
 ### Tested setups
 
@@ -243,7 +243,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map and ground rules. Report
 - The interface is in English or Chinese, following your macOS language order. To choose one for DeepDive only: System Settings → General → Language & Region → Applications
 - Spotlight and other system overlays run in separate processes, so DeepDive won't act in them; use `open_app` and in-app search instead
 - Open/Save dialogs of sandboxed apps accept button presses but not position-based clicks
-- Voice needs the on-device Dictation model for your language; there is no cloud fallback by design
+- Voice needs an on-device speech model for your language; there is no cloud fallback by design
 - Actions start once the model's whole reply has arrived, not as soon as each tool call is complete
 
 ## License
