@@ -25,6 +25,20 @@ final class FakeBackend: DesktopBackend {
     /// Runs after each typed character.
     var whileTyping: (() -> Void)?
 
+    var whileDragging: (() -> Void)?
+    var whileFocusing: (() -> Void)?
+    var focusWorks = true
+    var sliderWidth = 116
+    /// How many times the page does not answer when asked for its address.
+    var busyReads = 0
+    var fieldFrame: CGRect?
+    var roleAt = ""
+    /// What fields show when read back, by element number.
+    var values: [String: String] = [:]
+    /// Label of whatever lies at a point.
+    var labelAt: (CGPoint) -> String = { _ in "" }
+    var screen: Screenshot?
+
     var consent: ConsentGate?
     private(set) var elements: [Int: UIElementInfo] = [:]
     private(set) var lastPID: pid_t?
@@ -37,7 +51,10 @@ final class FakeBackend: DesktopBackend {
     func frontmostPID() -> pid_t? { front.pid }
     func activeApp() -> AppIdentity? { front }
     func app(pid: pid_t) -> AppIdentity? { [Self.notes, Self.safari, Self.terminal, Self.finder].first { $0.pid == pid } }
-    func pageURLs(pid: pid_t) -> [URL] { pages }
+    func pageURLs(pid: pid_t) -> [URL] {
+        if busyReads > 0 { busyReads -= 1; return [] }
+        return pages
+    }
 
     func snapshot() -> ScreenSnapshot {
         lastPID = front.pid
@@ -45,7 +62,7 @@ final class FakeBackend: DesktopBackend {
         elements = [:]
         for (i, e) in shown.enumerated() {
             elements[i + 1] = UIElementInfo(id: i + 1, pid: front.pid, element: ElementHandle(raw: NSNumber(value: i + 1)), role: e.role,
-                                            label: e.label, frame: CGRect(x: 10, y: 10, width: 20, height: 20), display: "[\(i + 1)] \(e.label)",
+                                            label: e.label, frame: CGRect(x: 10, y: 10 + 100 * i, width: e.role == "AXSlider" ? sliderWidth : 20, height: 20), display: "[\(i + 1)] \(e.label)",
                                             isMarked: marked.contains(e.label))
         }
         afterSnapshot?()
@@ -57,21 +74,31 @@ final class FakeBackend: DesktopBackend {
         .init(seconds: 0, changes: 0, settled: true, observed: true)
     }
     func stopWatching() {}
-    var canCaptureScreen: Bool { false }
-    func captureWindow(pid: pid_t) async throws -> Screenshot { throw ToolError("no screen") }
+    var canCaptureScreen: Bool { screen != nil }
+    func captureWindow(pid: pid_t) async throws -> Screenshot {
+        guard let screen else { throw ToolError("no screen") }
+        return screen
+    }
 
     private func id(_ e: ElementHandle) -> String { "\(e.raw)" }
     func summary(of element: ElementHandle) -> ElementSummary { focused }
     func focusedElement(pid: pid_t) -> ElementSummary? { focused }
-    func element(at point: CGPoint) -> (summary: ElementSummary, pid: pid_t)? { (ElementSummary(), pointOwner ?? front.pid) }
-    func frame(of element: ElementHandle) -> CGRect? { nil }
+    func element(at point: CGPoint) -> (summary: ElementSummary, pid: pid_t)? { (ElementSummary(role: roleAt, text: labelAt(point)), pointOwner ?? front.pid) }
+    func frame(of element: ElementHandle) -> CGRect? { fieldFrame }  // nil: the agent then uses the frame of the snapshot
     func menuItem(_ element: ElementHandle) -> MenuItemInfo { menu }
     func press(_ element: ElementHandle) -> Bool { if pressWorks { actions.append("press \(id(element))") }; return pressWorks }
     func openMenu(_ element: ElementHandle) -> Bool { actions.append("menu \(id(element))"); return true }
-    func focus(_ element: ElementHandle) -> Bool { actions.append("focus \(id(element))"); return true }
+    func focus(_ element: ElementHandle) -> Bool { actions.append("focus \(id(element))"); whileFocusing?(); return true }
+    func isFocused(_ element: ElementHandle, pid: pid_t) -> Bool { focusWorks && actions.last { $0.hasPrefix("focus") || $0.hasPrefix("click") } == "focus \(id(element))" }
+    func value(of element: ElementHandle) -> String? { values[id(element)] }
     func raise(window: ElementHandle) -> Bool { actions.append("raise \(id(window))"); return true }
 
     func click(at point: CGPoint, double: Bool) { actions.append("click") }
+    func drag(along path: [CGPoint], drops: Bool, stillInFront: () -> Bool) throws {
+        guard stillInFront() else { throw ToolError("Another app came to the front while dragging; stopped.") }
+        actions.append("\(drops ? "drag" : "draw") " + path.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))
+        whileDragging?()
+    }
     func scroll(at point: CGPoint, dx: Int32, dy: Int32, steps: Int) throws { actions.append("scroll") }
     func type(_ text: String, stillInFront: () -> Bool) throws {
         for c in text {

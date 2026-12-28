@@ -42,6 +42,15 @@ struct SkillTests {
         #expect(SkillStore.decode(Data(json.utf8))?.steps == skill.steps)
     }
 
+    @Test func aFilledFormBecomesOneStepAndParameterPerField() async throws {
+        desktop.shown = [("AXTextField", "Name"), ("AXTextField", "Phone")]
+        desktop.values = ["1": "Ada Lovelace", "2": "5551234"]
+        let form: JSON = ["fields": [["element_id": 1, "text": "Ada Lovelace"], ["element_id": 2, "text": "5551234"]]]
+        let draft = try #require(try await record([("fill_form", form)], task: "add Ada Lovelace, 5551234"))
+        #expect(draft.steps.map(\.step.action) == [.typeText, .typeText] && draft.steps.allSatisfy { $0.step.replace == true })
+        #expect(draft.template(names: ["Ada Lovelace": "name", "5551234": "phone"]) == "add {name}, {phone}")
+    }
+
     @Test func aTextWithoutANameIsLeftToTheModel() async throws {
         let draft = try #require(try await record([("click", ["element_id": 1]), ("type_text", ["text": "a poem"])]))
         let skill = try #require(draft.skill(name: "Poem", task: "write", names: ["a poem": " "]))

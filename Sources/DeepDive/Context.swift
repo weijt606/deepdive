@@ -326,6 +326,7 @@ enum Context {
             case .string(let s)?: return "\(key)=\"\(truncate(oneLine(s), 40))\""
             case .number(let n)?: return n.rounded() == n ? "\(key)=\(Int(n))" : "\(key)=\(n)"
             case .bool(let b)?: return b ? key : nil
+            case .array(let a)?: return "\(key)=(\(a.count))"
             default: return nil
             }
         }.joined(separator: " ")

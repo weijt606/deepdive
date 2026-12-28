@@ -108,11 +108,21 @@ final class MacBackend: DesktopBackend {
         AXUIElementSetAttributeValue(ax(element), kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
     }
 
+    func isFocused(_ element: ElementHandle, pid: pid_t) -> Bool {
+        ScreenReader.focusedElement(pid: pid).map { CFEqual($0, ax(element)) } ?? false
+    }
+
+    func value(of element: ElementHandle) -> String? { ScreenReader.copyString(ax(element), kAXValueAttribute) }
+
     func raise(window: ElementHandle) -> Bool { ScreenReader.raise(window: ax(window)) }
 
     // MARK: - Input
 
     func click(at point: CGPoint, double: Bool) { input.click(at: point, double: double) }
+
+    func drag(along path: [CGPoint], drops: Bool, stillInFront: () -> Bool) throws {
+        try input.drag(along: path, drops: drops, stillInFront: stillInFront)
+    }
 
     func scroll(at point: CGPoint, dx: Int32, dy: Int32, steps: Int) throws {
         try input.scroll(at: point, dx: dx, dy: dy, steps: steps)

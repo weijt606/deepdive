@@ -14,6 +14,12 @@ struct Screenshot {
         CGPoint(x: origin.x + CGFloat(x) * scale, y: origin.y + CGFloat(y) * scale)
     }
 
+    /// The screen point of an image pixel, or nil if it is outside the image.
+    func pointInside(x: Double, y: Double) -> CGPoint? {
+        guard (0...Double(width)).contains(x), (0...Double(height)).contains(y) else { return nil }
+        return screenPoint(x: x, y: y)
+    }
+
     /// Captures only the frontmost app's window (never the rest of the screen, so other apps and
     /// pages can't leak into the image), downscaled to at most `maxWidth` pixels.
     /// The caller must have checked that this app and page are allowed.

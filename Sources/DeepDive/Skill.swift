@@ -200,6 +200,16 @@ enum SkillRecorder {
 }
 
 extension Agent {
+    /// The steps for a tool call. A filled form is replayed field by field, and each text becomes a parameter.
+    func skillSteps(name: String, args: JSON) -> [(step: SkillStep, typed: String?)] {
+        guard name == "fill_form" else { return skillStep(name: name, args: args).map { [$0] } ?? [] }
+        return (args["fields"]?.array ?? []).compactMap { field in
+            var typing = field.object ?? [:]
+            typing["replace"] = true
+            return skillStep(name: "type_text", args: .object(typing))
+        }
+    }
+
     /// The step for a tool call, described from the snapshot it was planned against; nil for calls that
     /// change nothing. Call it before the action runs.
     func skillStep(name: String, args: JSON) -> (step: SkillStep, typed: String?)? {
