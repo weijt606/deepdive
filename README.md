@@ -120,7 +120,7 @@ DeepDive is a standalone app, so macOS grants its permissions to DeepDive only, 
 - **Voice stays on your Mac:** recognition is on-device only, recordings are never saved or sent, and only the transcript goes to the model, just like a typed task.
 - **Local log only:** `~/Library/Logs/DeepDive/deepdive.log` keeps your tasks and the actions taken, including the labels of what was clicked, with secrets redacted. Text typed for you is logged only as its length; the model's reasoning, questions and summaries and raw API replies are left out. There is no telemetry.
 - **The API key goes to one address only:** https, or http only to this Mac (`localhost`), whichever way it was configured. A redirect to another server is not followed.
-- **Asks before opening an unknown site:** opening a site you did not name in your task (even the site already open, since its page could be the one asking; a short search on Google, Bing or Baidu is fine), opening files in Finder (double-click or Open), and launcher shortcuts such as ⌘Space or ⌥Space need your confirmation. Typing stops if another app comes to the front.
+- **Asks before opening an unknown site:** opening a site you did not name in your task (even the site already open, since its page could be the one asking; a short search on Google, Bing or Baidu is fine), opening files in Finder (double-click or Open), dragging anything in Finder, and launcher shortcuts such as ⌘Space or ⌥Space need your confirmation. Typing stops if another app comes to the front.
 
 These safeguards reduce risk but cannot remove it. Read [PRIVACY.md](PRIVACY.md) to see what is sent to your model provider. Do not use DeepDive where a mistake would be unacceptable.
 
@@ -203,6 +203,7 @@ DeepDive is **turn-based computer use**: you type or say a task, it looks, think
 - [ ] A benchmark of 20+ real tasks across common apps, with success rate and time reported per release: harness ready ([#12](https://github.com/weijt606/deepdive/issues/12), see [CONTRIBUTING](CONTRIBUTING.md#benchmark)), first results pending
 - [ ] Read the menu bar and multiple windows
 - [x] Non-US keyboard layouts for shortcuts (`UCKeyTranslate`, [#14](https://github.com/weijt606/deepdive/issues/14))
+- [x] Drag and drop, sliders and drawing on a canvas ([#55](https://github.com/weijt606/deepdive/issues/55)); whole forms in one action, read back afterwards ([#56](https://github.com/weijt606/deepdive/issues/56))
 - [ ] Better coverage of Chrome, Electron and other web-based apps
 - [x] Stream the model's reply and show it in the status bar as it arrives ([#28](https://github.com/weijt606/deepdive/issues/28))
 - [x] Stop in the middle of an action, not only between actions ([#16](https://github.com/weijt606/deepdive/issues/16))

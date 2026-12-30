@@ -167,10 +167,10 @@ final class Agent {
                     let outcome: Outcome
                     let trimmed = rawArgs.trimmingCharacters(in: .whitespacesAndNewlines)
                     if let args = trimmed.isEmpty ? JSON.object([:]) : JSON.parse(trimmed), args.object != nil {
-                        let step = recording == nil ? nil : skillStep(name: name, args: args)
+                        let steps = recording == nil ? [] : skillSteps(name: name, args: args)
                         askedToConfirm = false
                         outcome = await execute(name: name, args: args)
-                        if var step, !outcome.failed {
+                        for var step in steps where !outcome.failed {
                             if step.step.action != .model { step.step.confirm = askedToConfirm }
                             recording?.add(step.step, typed: step.typed)
                         }
@@ -353,14 +353,14 @@ final class Agent {
     func execute(name: String, args: JSON) async -> Outcome {
         let risky = args["risky"]?.bool ?? false
         do {
-            if ["click", "type_text", "press_keys", "scroll", "click_point", "screenshot", "focus_window"].contains(name) {
+            if ["click", "type_text", "press_keys", "scroll", "click_point", "screenshot", "focus_window", "fill_form", "drag", "draw"].contains(name) {
                 try guardFrontmost()
             }
             switch name {
             case "click":
                 let el = try element(args)
                 let double = args["double"]?.bool ?? false
-                let what = L("\(double ? "Double-click" : "Click") \(el.display)", "\(double ? "双击" : "点击") \(el.display)")
+                let what = L("\(double ? "Double-click" : "Click") \(shown(el))", "\(double ? "双击" : "点击") \(shown(el))")
                 // A double-click in Finder opens the file, and a script or app there could run.
                 let opensFile = frontmostIsFinder() && (double || Self.isOpenMenuItem(role: el.role, label: el.label))
                 // A menu item does what its shortcut does: judge it like that shortcut, and like the submenu it is in.
@@ -378,7 +378,7 @@ final class Agent {
                 let el = try args["element_id"].map { _ in try element(args) }
                 let submit = args["submit"]?.bool ?? false
                 var what = L("Type \"\(LogPrivacy.typed(ScreenReader.truncate(text, 60)))\"", "输入 \"\(LogPrivacy.typed(ScreenReader.truncate(text, 60)))\"")
-                if let el { what += L(" into \(el.display)", " 到 \(el.display)") }
+                if let el { what += L(" into \(shown(el))", " 到 \(shown(el))") }
                 if submit { what += L(" and press Return", " 并回车") }
                 let target = el.map { backend.summary(of: $0.element) } ?? currentPID().flatMap(backend.focusedElement)
                 let submitRisky = submit && !(target.map(Self.isSearchField) ?? false)
@@ -502,17 +502,12 @@ final class Agent {
                 log(.action, L("Screenshot (current window only)", "截图（只截当前窗口）"))
                 let shot = try await backend.captureWindow(pid: pid)
                 lastScreenshot = shot
-                return Outcome(text: "Screenshot of the frontmost window (\(shot.width)x\(shot.height) px) is attached to the next message. click_point uses this image's pixel coordinates.", image: shot.dataURL)
+                return Outcome(text: "Screenshot of the frontmost window (\(shot.width)x\(shot.height) px) is attached to the next message. click_point and draw use this image's pixel coordinates.", image: shot.dataURL)
 
             case "click_point":
-                guard let shot = lastScreenshot else { throw ToolError("Take a screenshot first.") }
-                guard shot.pid == currentPID() else {
-                    throw ToolError("The screenshot is of a different app. Take a new screenshot first.")
-                }
-                guard let x = args["x"]?.double, let y = args["y"]?.double,
-                      x >= 0, y >= 0, x <= Double(shot.width), y <= Double(shot.height)
+                let shot = try usableScreenshot()
+                guard let x = args["x"]?.double, let y = args["y"]?.double, let p = shot.pointInside(x: x, y: y)
                 else { throw ToolError("x and y must be inside the screenshot") }
-                let p = shot.screenPoint(x: x, y: y)
                 let hitLabel = try checkPointBelongsToFrontmost(p)
                 let double = args["double"]?.bool ?? false
                 var what = L("\(double ? "Double-click" : "Click") at screenshot point (\(Int(x)), \(Int(y)))", "\(double ? "双击" : "点击") 截图坐标 (\(Int(x)), \(Int(y)))")
@@ -522,6 +517,15 @@ final class Agent {
                 log(.action, what)
                 backend.click(at: p, double: double)
                 return Outcome(text: "Clicked at (\(Int(x)), \(Int(y))).")
+
+            case "fill_form":
+                return try await fillForm(args, risky: risky)
+
+            case "drag":
+                return try await drag(args, risky: risky)
+
+            case "draw":
+                return try await draw(args, risky: risky)
 
             case "ask_user":
                 let q = args["question"]?.string ?? ""
@@ -548,6 +552,206 @@ final class Agent {
             log(.error, error.localizedDescription)
             return Outcome(text: "Error: \(error.localizedDescription)", halt: true, failed: true)
         }
+    }
+
+    // MARK: - Forms, dragging and drawing
+
+    private static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
+
+    private func fillForm(_ args: JSON, risky: Bool) async throws -> Outcome {
+        let list = args["fields"]?.array ?? []
+        guard (1...Tools.maxFormFields).contains(list.count) else {
+            throw ToolError("fields must hold 1 to \(Tools.maxFormFields) entries")
+        }
+        // Check the whole form before typing anything.
+        let fields = try list.map { item -> (el: UIElementInfo, text: String) in
+            let el = try element(item)
+            guard let text = item["text"]?.string else { throw ToolError("Field [\(el.id)] has no text") }
+            guard Self.textRoles.contains(el.role) else {
+                throw ToolError("Element [\(el.id)] is not a text field. Use click for it.")
+            }
+            guard backend.summary(of: el.element).subrole != SkillRecorder.passwordField else {
+                throw ToolError("Element [\(el.id)] is a password field. Ask the user to fill it in.")
+            }
+            // A line break in a one-line field would submit the form.
+            let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines)
+            return (el, lines.joined(separator: el.role == "AXTextArea" ? "\n" : " "))
+        }
+        guard Set(fields.map(\.el.id)).count == fields.count else { throw ToolError("A field is listed twice") }
+
+        let texts = fields.map { "\(shown($0.el)): \"\(LogPrivacy.typed(ScreenReader.truncate($0.text, 60)))\"" }
+        let what = L("Fill \(fields.count) fields: ", "填写 \(fields.count) 栏：") + texts.joined(separator: L("; ", "；"))
+        try await approve(what, risky: risky)
+        log(.action, what)
+
+        for (i, field) in fields.enumerated() {
+            do {
+                try Task.checkCancellation()
+                // Filling a field can change the page.
+                if i > 0 { try await guardStillFrontmost() }
+                try await focusExactly(field.el)
+                // The field can keep the focus of its app while another app is already in front.
+                try await guardStillFrontmost()
+                let pid = backend.lastPID
+                try backend.press(combo: "cmd+a")
+                try await Task.sleep(nanoseconds: 30_000_000)
+                guard currentPID() == pid else { throw ToolError("Another app came to the front; stopped.") }
+                if field.text.isEmpty { try backend.press(combo: "delete") }
+                try backend.type(field.text, stillInFront: { [weak self] in pid != nil && self?.currentPID() == pid })
+            } catch let error as ToolError {
+                throw ToolError("\(error.message) (\(i) of \(fields.count) fields were filled before that.)")
+            }
+        }
+
+        // Some pages reformat or reject what was typed, sometimes only once the next field is used.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try await guardStillFrontmost()
+        var problems: [String] = []
+        for field in fields {
+            guard let shown = backend.value(of: field.el.element) else {
+                problems.append("[\(field.el.id)] can't be read back")
+                continue
+            }
+            if Self.sameText(shown, field.text) { continue }
+            problems.append("[\(field.el.id)] now shows \"\(ScreenReader.truncate(Policy.redact(ScreenReader.clean(shown)), 80))\"")
+        }
+        if problems.isEmpty { return Outcome(text: "Filled \(fields.count) fields; all show the text given. Nothing was submitted.") }
+        log(.warn, L("\(problems.count) of \(fields.count) fields could not be confirmed", "\(fields.count) 栏里有 \(problems.count) 栏没能确认"))
+        return Outcome(text: "Typed into \(fields.count) fields, but check these: \(problems.joined(separator: "; ")). Nothing was submitted.", halt: true)
+    }
+
+    /// Focuses a field and makes sure that it, and nothing else, has the focus: what comes next replaces its text.
+    private func focusExactly(_ el: UIElementInfo) async throws {
+        func focused() async throws -> Bool {
+            for _ in 0..<8 {
+                if backend.isFocused(el.element, pid: el.pid) { return true }
+                try await Task.sleep(nanoseconds: 25_000_000)
+            }
+            return false
+        }
+        if backend.focus(el.element), try await focused() { return }
+        guard let frame = backend.frame(of: el.element) else { throw ToolError("Field [\(el.id)] is no longer on the screen.") }
+        let p = CGPoint(x: frame.midX, y: frame.midY)
+        try checkPointBelongsToFrontmost(p)
+        // A suggestion list or dialog may cover the field by now.
+        guard let hit = backend.element(at: p)?.summary, Self.textRoles.contains(hit.role) else {
+            throw ToolError("Field [\(el.id)] is covered by something else.")
+        }
+        backend.click(at: p, double: false)
+        guard try await focused() else { throw ToolError("Could not put the cursor into field [\(el.id)]; nothing was typed there.") }
+    }
+
+    /// Compares texts without regard to line breaks and repeated spaces.
+    static func sameText(_ a: String, _ b: String) -> Bool {
+        func words(_ s: String) -> [Substring] { s.split(whereSeparator: \.isWhitespace) }
+        return words(a) == words(b)
+    }
+
+    private func drag(_ args: JSON, risky: Bool) async throws -> Outcome {
+        let from = try element(args)
+        let target = try args["to_element_id"].map { try element(["element_id": $0]) }
+        let fraction = args["to_fraction"]?.double
+        guard (target == nil) != (fraction == nil) else { throw ToolError("Give either to_element_id or to_fraction") }
+        if let fraction {
+            guard from.role == "AXSlider" else { throw ToolError("to_fraction works only for sliders") }
+            guard (0...1).contains(fraction) else { throw ToolError("to_fraction must be between 0 and 1") }
+            // Some web pages describe only the knob, so the length of the track is unknown.
+            let f = backend.frame(of: from.element) ?? from.frame
+            guard max(f.width, f.height) >= 3 * min(f.width, f.height) else {
+                throw ToolError("Only the knob of this slider can be seen. Click it and use the arrow keys, home or end.")
+            }
+        }
+        // Pressing and releasing on a menu item chooses it, which click checks more closely.
+        guard target?.id != from.id, ![from, target].contains(where: { $0?.role.contains("Menu") == true }) else {
+            throw ToolError("drag needs two different elements and does not work on menus. Use click instead.")
+        }
+        let what = target.map { L("Drag \(shown(from)) to \(shown($0))", "把 \(shown(from)) 拖到 \(shown($0))") }
+            ?? L("Set \(shown(from)) to \(Int((fraction ?? 0) * 100))%", "把 \(shown(from)) 调到 \(Int((fraction ?? 0) * 100))%")
+
+        /// Both ends, where the elements are now, and what lies there.
+        func path() throws -> (points: [CGPoint], labels: String) {
+            let start = center(from)
+            let end = target.map { center($0) }
+                ?? Self.sliderPoint(backend.frame(of: from.element) ?? from.frame, fraction: fraction ?? 0)
+            return ([start, end], try checkPointBelongsToFrontmost(start) + " " + checkPointBelongsToFrontmost(end))
+        }
+        let labels = [from.label, target?.label ?? "", try path().labels].joined(separator: " ")
+        // In Finder a drop moves files. "Bin" is the Trash in British English.
+        let bin = target?.label.trimmingCharacters(in: .whitespaces).lowercased() == "bin"
+        try await approve(what, risky: risky || bin || frontmostIsFinder() || Policy.looksRisky(labels))
+        log(.action, what)
+        try dragInFront(try path().points, drops: true)
+        // Lists reorder and items move: look again first.
+        return Outcome(text: "Dragged. Check the new snapshot for the result.", halt: true)
+    }
+
+    /// Where to release a slider: along its longer side, a little inside its ends, where the knob stops.
+    static func sliderPoint(_ f: CGRect, fraction: Double) -> CGPoint {
+        let t = CGFloat(fraction)
+        func along(_ length: CGFloat) -> CGFloat {
+            let inset = min(8, length / 4)
+            return inset + t * (length - 2 * inset)
+        }
+        return f.width >= f.height ? CGPoint(x: f.minX + along(f.width), y: f.midY)
+            : CGPoint(x: f.midX, y: f.maxY - along(f.height))
+    }
+
+    private func draw(_ args: JSON, risky: Bool) async throws -> Outcome {
+        let shot = try usableScreenshot()
+        let strokes = try (args["strokes"]?.array ?? []).map { stroke -> [CGPoint] in
+            let points = try (stroke.array ?? []).map { pair -> CGPoint in
+                guard let xy = pair.array, xy.count == 2, let x = xy[0].double, let y = xy[1].double,
+                      let p = shot.pointInside(x: x, y: y)
+                else { throw ToolError("Every point must be [x, y] inside the screenshot (\(shot.width)x\(shot.height))") }
+                return p
+            }
+            guard points.count > 1 else { throw ToolError("Every stroke needs at least two points") }
+            return points
+        }
+        let total = strokes.reduce(0) { $0 + $1.count }
+        guard (1...Tools.maxStrokes).contains(strokes.count), total <= Tools.maxStrokePoints else {
+            throw ToolError("draw takes 1 to \(Tools.maxStrokes) strokes and at most \(Tools.maxStrokePoints) points")
+        }
+        // While the button is down, the window it went down in gets all mouse events, so the two ends matter.
+        func labels(_ stroke: [CGPoint]) throws -> String {
+            try checkPointBelongsToFrontmost(stroke[0]) + " " + checkPointBelongsToFrontmost(stroke[stroke.count - 1])
+        }
+        var what = L("Draw \(strokes.count) strokes", "画 \(strokes.count) 笔")
+        let planned = try strokes.map(labels)
+        let touched = planned.filter(Policy.looksRisky).map { ScreenReader.truncate($0.trimmingCharacters(in: .whitespaces), 40) }
+        if !touched.isEmpty { what += L(", touching ", "，会碰到 ") + touched.prefix(3).map { "\"\($0)\"" }.joined(separator: ", ") }
+        try await approve(what, risky: risky || frontmostIsFinder() || !touched.isEmpty)
+        log(.action, what)
+        for (i, stroke) in strokes.enumerated() {
+            do {
+                try Task.checkCancellation()
+                // A stroke can open a page or a dialog: check again where the next one goes.
+                if i > 0 { try await guardStillFrontmost() }
+                let now = try labels(stroke)
+                guard now == planned[i] || !Policy.looksRisky(now) else {
+                    throw ToolError("Something else is now where the next stroke would go.")
+                }
+                try dragInFront(stroke, drops: false)
+            } catch let error as ToolError {
+                throw ToolError("\(error.message) (\(i) of \(strokes.count) strokes were drawn before that.)")
+            }
+        }
+        return Outcome(text: "Drew \(strokes.count) strokes. Take a screenshot to check the result.")
+    }
+
+    private func dragInFront(_ path: [CGPoint], drops: Bool) throws {
+        guard let pid = currentPID(), pid == backend.lastPID else {
+            throw ToolError("The app in front changed since the last snapshot. Wait for the new snapshot before acting.")
+        }
+        try backend.drag(along: path, drops: drops, stillInFront: { [weak self] in self?.currentPID() == pid })
+    }
+
+    private func usableScreenshot() throws -> Screenshot {
+        guard let shot = lastScreenshot else { throw ToolError("Take a screenshot first.") }
+        guard shot.pid == currentPID() else {
+            throw ToolError("The screenshot is of a different app. Take a new screenshot first.")
+        }
+        return shot
     }
 
     private struct Declined: Error {
@@ -597,12 +801,27 @@ final class Agent {
                 if let reason = policy.urlBlockReason(url) { throw ToolError("Blocked: \(reason). You may not operate it.") }
             }
             guard !now.isEmpty || expected.isEmpty else {
-                throw ToolError("Couldn't confirm which page is open. Wait for the new snapshot before acting.")
+                throw ToolError(Self.pageNotConfirmed)
             }
             guard Set(now.map(Policy.pageKey)) == expected else {
                 throw ToolError("The web page changed since the last snapshot. Wait for the new snapshot before acting.")
             }
         }
+    }
+
+    private static let pageNotConfirmed = "Couldn't confirm which page is open. Wait for the new snapshot before acting."
+
+    /// `guardFrontmost` in the middle of an action. A page that is busy with what was just typed or drawn may not
+    /// answer at once: ask a few times before giving up. Everything else stops the action right away.
+    private func guardStillFrontmost() async throws {
+        for _ in 0..<5 {
+            do {
+                return try guardFrontmost()
+            } catch let error as ToolError where error.message == Self.pageNotConfirmed {
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+        }
+        try guardFrontmost()
     }
 
     /// Before any coordinate-based input: the point must be on the frontmost (allowed) app's window,
@@ -735,6 +954,16 @@ final class Agent {
     static func isEnterCombo(_ keys: String) -> Bool {
         let last = keys.lowercased().split(separator: "+").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
         return last == "return" || last == "enter"
+    }
+
+    /// An element for the status bar, dialogs and the log. What a field contains may have been typed, so the
+    /// log file gets only its length.
+    private func shown(_ el: UIElementInfo) -> String { Self.hidingValue(el.display) }
+
+    static func hidingValue(_ display: String) -> String {
+        guard let start = display.range(of: " value=\""), let end = display.range(of: "\"", options: .backwards),
+              start.upperBound <= end.lowerBound else { return display }
+        return display[..<start.upperBound] + LogPrivacy.typed(String(display[start.upperBound..<end.lowerBound])) + display[end.lowerBound...]
     }
 
     private func center(_ el: UIElementInfo) -> CGPoint {

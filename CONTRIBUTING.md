@@ -47,6 +47,7 @@ swift test                    # unit tests (no permissions needed)
 DEEPDIVE_SNAPSHOTS=/tmp/deepdive-ui swift test --filter SnapshotTests   # render the UI to PNGs for review
 swift scripts/make-readme-images.swift /tmp/deepdive-ui                 # then redraw the README illustrations in assets/
 ./scripts/check-dialogs.sh    # click the buttons of invisible test dialogs (after changing AlertRunner)
+./scripts/check-input.sh      # CI only: fill a form, drag and draw in a real window with real input events
 ./scripts/build-app.sh        # build and sign build/DeepDive.app
 ./scripts/check-launch.sh     # for CI: start the built app for ten seconds; fails if it quits (opens a real DeepDive)
 open build/DeepDive.app

@@ -73,10 +73,16 @@ protocol DesktopBackend: AnyObject {
     func press(_ element: ElementHandle) -> Bool
     func openMenu(_ element: ElementHandle) -> Bool
     func focus(_ element: ElementHandle) -> Bool
+    /// Whether this very element has the keyboard focus.
+    func isFocused(_ element: ElementHandle, pid: pid_t) -> Bool
+    /// The text a field shows now; nil when it can't be read. Never called for password fields.
+    func value(of element: ElementHandle) -> String?
     func raise(window: ElementHandle) -> Bool
 
     // Raw input, to whatever is in front
     func click(at point: CGPoint, double: Bool)
+    /// Must release the mouse button whatever happens, and throw if the task was stopped or `stillInFront` says no.
+    func drag(along path: [CGPoint], drops: Bool, stillInFront: () -> Bool) throws
     func scroll(at point: CGPoint, dx: Int32, dy: Int32, steps: Int) throws
     /// Must ask `stillInFront` before every piece of text and throw once it says no.
     func type(_ text: String, stillInFront: () -> Bool) throws

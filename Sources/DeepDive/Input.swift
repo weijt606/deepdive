@@ -44,6 +44,83 @@ final class InputController {
         }
     }
 
+    /// The points of a drag along `path`, at most `spacing` apart. `corner` marks the points of `path` itself.
+    static func steps(along path: [CGPoint], spacing: CGFloat) -> [(point: CGPoint, corner: Bool)] {
+        zip(path, path.dropFirst()).flatMap { a, b in
+            let n = max(1, Int((hypot(b.x - a.x, b.y - a.y) / spacing).rounded(.up)))
+            return (1...n).map { i in
+                let t = CGFloat(i) / CGFloat(n)
+                return (CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), i == n)
+            }
+        }
+    }
+
+    /// Whether a path turns by more than about 30 degrees at `b`.
+    static func turnsSharply(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> Bool {
+        let (u, v) = (CGVector(dx: b.x - a.x, dy: b.y - a.y), CGVector(dx: c.x - b.x, dy: c.y - b.y))
+        let lengths = hypot(u.dx, u.dy) * hypot(v.dx, v.dy)
+        return lengths > 0 && (u.dx * v.dx + u.dy * v.dy) / lengths < 0.866
+    }
+
+    /// Presses the mouse button at the first point, moves along the path and releases it at the last one.
+    /// The button is always released. If the task is stopped, or another app comes to the front, a drag that
+    /// `drops` something goes back to where it began first, so nothing lands half-way; a drawn line just ends.
+    func drag(along path: [CGPoint], drops: Bool, stillInFront: () -> Bool = { true }) throws {
+        guard let start = path.first, path.count > 1 else { return }
+        var last = start
+        func send(_ type: CGEventType, _ p: CGPoint) {
+            let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
+            e?.setIntegerValueField(.mouseEventClickState, value: 1)
+            e?.setIntegerValueField(.mouseEventDeltaX, value: Int64((p.x - last.x).rounded()))
+            e?.setIntegerValueField(.mouseEventDeltaY, value: Int64((p.y - last.y).rounded()))
+            post(e, clearFlags: true)
+            last = p
+        }
+        func giveUp(_ error: Error) throws -> Never {
+            if drops {
+                // Another app's window may lie over the start by now: Escape ends the drag without a drop.
+                if !stillInFront() { press(code: KeyMap.named["esc"]!) }
+                send(.leftMouseDragged, start)
+                usleep(20_000)
+            }
+            send(.leftMouseUp, last)
+            throw error
+        }
+        moveMouse(to: start)
+        usleep(30_000)
+        send(.leftMouseDown, start)
+        // Lists and icons start a drag only after the button was held for a moment.
+        usleep(drops ? 100_000 : 20_000)
+        var corner = 0
+        for (i, step) in Self.steps(along: path, spacing: drops ? 8 : 10).enumerated() {
+            if Task.isCancelled { try giveUp(CancellationError()) }
+            if i % 8 == 7, !stillInFront() { try giveUp(ToolError("Another app came to the front while dragging; stopped.")) }
+            send(.leftMouseDragged, step.point)
+            // The first move makes the app pick the item up, which takes a moment: a drop before that is lost.
+            // Web canvases may look at the mouse only once per frame (17 ms), and frames can be late: stay on a
+            // sharp corner and at the end for more than two, or the corner is cut off. A curve can lose a point.
+            var pause: UInt32 = 5_000
+            if step.corner {
+                corner += 1
+                let sharp = corner == path.count - 1 || Self.turnsSharply(path[corner - 1], path[corner], path[corner + 1])
+                pause = sharp ? 45_000 : 17_000
+            }
+            usleep(drops && i == 0 ? 200_000 : pause)
+        }
+        if drops {
+            // Give the target time to notice the item above it; some look only when the mouse moves.
+            for dx in [1.0, 0.0] {
+                usleep(80_000)
+                send(.leftMouseDragged, CGPoint(x: path[path.count - 1].x + dx, y: path[path.count - 1].y))
+            }
+            usleep(80_000)
+        }
+        if Task.isCancelled { try giveUp(CancellationError()) }
+        guard stillInFront() else { try giveUp(ToolError("Another app came to the front while dragging; stopped.")) }
+        send(.leftMouseUp, last)
+        usleep(20_000)
+    }
+
     func scroll(at p: CGPoint, dx: Int32, dy: Int32, steps: Int) throws {
         moveMouse(to: p)
         usleep(30_000)
