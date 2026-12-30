@@ -176,6 +176,8 @@ final class SpeechInput {
     enum Failure: LocalizedError {
         case unsupported(String)
         case noOnDeviceModel(String)
+        /// DeepDive can download the model itself; `running` while it does.
+        case notDownloaded(String, running: Bool)
         case noMicrophone
 
         var errorDescription: String? {
@@ -184,6 +186,9 @@ final class SpeechInput {
                 L("macOS has no speech recognition for \(lang). Set another language with DEEPDIVE_VOICE_LANG in the config file, for example zh-CN or en-US.", "系统不支持 \(lang) 的语音识别。可以在配置文件里用 DEEPDIVE_VOICE_LANG 换一种语言，例如 zh-CN 或 en-US。")
             case .noOnDeviceModel(let lang):
                 L("This Mac has no on-device speech model for \(lang) yet. Turn on Dictation in System Settings → Keyboard → Dictation, choose this language, wait for the model to download and try again. DeepDive only uses on-device recognition and never sends recordings over the network.", "这台 Mac 还没有 \(lang) 的离线语音识别模型。请在 系统设置 → 键盘 → 听写 里打开听写并选择这个语言，等模型下载完再试。DeepDive 只用本机识别，不会把录音发到网上。")
+            case .notDownloaded(let lang, let running):
+                running ? L("The speech model for \(VoiceSettings.languageName(lang)) is still downloading. Try again when it is done.", "\(VoiceSettings.languageName(lang))语音模型还在下载，下载完再试。")
+                    : L("The speech model for \(VoiceSettings.languageName(lang)) is not on this Mac yet. Click Download in the DeepDive window.", "这台 Mac 还没有\(VoiceSettings.languageName(lang))语音模型。请在 DeepDive 窗口里点“下载”。")
             case .noMicrophone:
                 L("No usable microphone was found.", "没有找到可用的麦克风。")
             }
@@ -194,6 +199,7 @@ final class SpeechInput {
             switch self {
             case .unsupported(let lang): L("No speech recognition for \(VoiceSettings.languageName(lang))", "系统不支持 \(VoiceSettings.languageName(lang)) 语音识别")
             case .noOnDeviceModel(let lang): L("No on-device speech model for \(VoiceSettings.languageName(lang)) yet", "还没有\(VoiceSettings.languageName(lang))离线识别模型")
+            case .notDownloaded(_, let running): running ? L("The speech model is still downloading", "语音模型还在下载") : L("Download the speech model in the DeepDive window first", "请先在 DeepDive 窗口里下载语音模型")
             case .noMicrophone: L("No microphone found", "没有找到麦克风")
             }
         }
@@ -205,6 +211,8 @@ final class SpeechInput {
     private var loaded: (language: String, recognizer: SFSpeechRecognizer)?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognition: SFSpeechRecognitionTask?
+    /// Used instead of `recognition` for languages whose model DeepDive downloaded (see SpeechModel.swift).
+    private var analyzer: SpeechSession?
     private var transcript = ""
     /// Recognition already ended (final result, error or time limit), so finish() need not wait.
     private var ended = false
@@ -213,12 +221,26 @@ final class SpeechInput {
     private var session = 0
 
     /// Asks for speech recognition and microphone access. Returns an error message, or nil when both are granted.
-    enum Availability: Equatable { case ready, noOnDeviceModel, unsupported }
+    enum Availability: Equatable {
+        case ready, noOnDeviceModel, unsupported, downloadable
+        case downloading(Double)
+    }
 
     /// Whether this Mac can recognize the language on-device. Needs no permission.
-    nonisolated static func availability(_ language: String) -> Availability {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)) else { return .unsupported }
-        return recognizer.supportsOnDeviceRecognition ? .ready : .noOnDeviceModel
+    static func availability(_ language: String) -> Availability {
+        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language))
+        return availability(dictation: recognizer?.supportsOnDeviceRecognition, model: SpeechModels.shared.state(language))
+    }
+
+    /// `dictation`: whether the Dictation model is there; nil if macOS has none for the language.
+    nonisolated static func availability(dictation: Bool?, model: SpeechModels.State) -> Availability {
+        if dictation == true { return .ready }
+        return switch model {
+        case .installed: .ready
+        case .downloadable: .downloadable
+        case .downloading(let fraction): .downloading(fraction)
+        case .unavailable: dictation == nil ? .unsupported : .noOnDeviceModel
+        }
     }
 
     nonisolated static let noMicrophoneAccess = L("No microphone permission. Allow DeepDive in System Settings → Privacy & Security → Microphone.",
@@ -267,25 +289,60 @@ final class SpeechInput {
                onLevels: @escaping @MainActor ([Float]) -> Void = { _ in }) throws {
         cancel()
         let known = loaded?.language == language ? loaded?.recognizer : nil
-        guard let recognizer = known ?? SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.isAvailable else {
-            throw Failure.unsupported(language)
-        }
+        let recognizer = known ?? SFSpeechRecognizer(locale: Locale(identifier: language))
         keep(recognizer, for: language)
-        guard recognizer.supportsOnDeviceRecognition else { throw Failure.noOnDeviceModel(language) }
-
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
-        request.addsPunctuation = true
+        switch Self.availability(dictation: recognizer?.supportsOnDeviceRecognition, model: SpeechModels.shared.state(language)) {
+        case .ready: break
+        case .unsupported: throw Failure.unsupported(language)
+        case .noOnDeviceModel: throw Failure.noOnDeviceModel(language)
+        case .downloadable: throw Failure.notDownloaded(language, running: false)
+        case .downloading: throw Failure.notDownloaded(language, running: true)
+        }
 
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw Failure.noMicrophone }
         let id = session
+        let update: @MainActor (String?, Bool) -> Void = { [weak self] text, done in
+            guard let self, self.session == id else { return }
+            if let text {
+                self.transcript = text
+                onPartial(text)
+            }
+            if done {
+                // Recognition is over (time limit or error): the microphone has nothing left to do.
+                self.ended = true
+                self.stopAudio()
+                self.deliver()
+            }
+        }
+        let append: (AVAudioPCMBuffer) -> Void
+        let begin: () -> Void
+        if let recognizer, recognizer.supportsOnDeviceRecognition {
+            guard recognizer.isAvailable else { throw Failure.unsupported(language) }
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            request.requiresOnDeviceRecognition = true
+            request.shouldReportPartialResults = true
+            request.addsPunctuation = true
+            append = { request.append($0) }
+            begin = {
+                self.request = request
+                self.recognition = recognizer.recognitionTask(with: request) { result, error in
+                    let text = result?.bestTranscription.formattedString
+                    let done = (result?.isFinal ?? false) || error != nil
+                    Task { @MainActor in update(text, done) }
+                }
+            }
+        } else {
+            guard let session = Self.analyzerSession(language, onUpdate: update) else { throw Failure.noOnDeviceModel(language) }
+            analyzer = session
+            append = { session.append($0) }
+            begin = {}
+        }
         var waited = 0
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            request.append(buffer)
+            append(buffer)
             let levels = Self.levels(of: buffer)
             let silent = Self.isDigitalSilence(buffer)
             Task { @MainActor in
@@ -301,30 +358,21 @@ final class SpeechInput {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
+            endSession()
             throw error
         }
 
         self.engine = engine
-        self.request = request
         transcript = ""
         ended = false
-        recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            let text = result?.bestTranscription.formattedString
-            let done = (result?.isFinal ?? false) || error != nil
-            Task { @MainActor in
-                guard let self, self.session == id else { return }
-                if let text {
-                    self.transcript = text
-                    onPartial(text)
-                }
-                if done {
-                    // Recognition is over (time limit or error): the microphone has nothing left to do.
-                    self.ended = true
-                    self.stopAudio()
-                    self.deliver()
-                }
-            }
-        }
+        begin()
+    }
+
+    private static func analyzerSession(_ language: String, onUpdate: @escaping @MainActor (String?, Bool) -> Void) -> SpeechSession? {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { return AnalyzerSession(language: language, onUpdate: onUpdate) }
+        #endif
+        return nil
     }
 
     /// Loudness of each `Waveform.step` of a buffer (at least one value).
@@ -352,17 +400,20 @@ final class SpeechInput {
         return min(1, max(0, (db + 50) / 40))
     }
 
-    /// Stops recording and returns the final transcript (waits at most 2 seconds for it).
+    /// Stops recording and returns the final transcript. Waits at most 2 seconds for it, or 5 with a downloaded
+    /// model, which may still be loading during the first recording.
     func finish() async -> String {
-        guard recognition != nil else { return transcript }
+        guard recognition != nil || analyzer != nil else { return transcript }
+        let limit: UInt64 = analyzer == nil ? 2 : 5
         stopAudio()
         request?.endAudio()
+        analyzer?.end()
         if !ended {
             let id = session
             _ = await withCheckedContinuation { (c: CheckedContinuation<String, Never>) in
                 waiter = c
                 Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    try? await Task.sleep(nanoseconds: limit * 1_000_000_000)
                     if self.session == id { self.deliver() }
                 }
             }
@@ -382,6 +433,8 @@ final class SpeechInput {
         recognition?.cancel()
         recognition = nil
         request = nil
+        analyzer?.cancel()
+        analyzer = nil
         session += 1
     }
 

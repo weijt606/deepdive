@@ -257,6 +257,11 @@ final class AppModel: ObservableObject, AgentHost {
         trusted = AXIsProcessTrusted()
         let items = Setup.items(apiKey: agent != nil, voice: voice.enabled, language: language, vision: vision)
         if items != setup { setup = items }
+        // Looking for a downloadable speech model takes a moment; the list is updated when the answer is new.
+        if voice.enabled {
+            let language = language
+            Task { if await SpeechModels.shared.refresh(language), language == self.language { refreshSetup() } }
+        }
         if trusted, !hotkeyInstalled {
             hotkeyInstalled = Stopper.shared.installHotkey(talkKey: voice.talkKey)
             if !hotkeyInstalled { addLog(.warn, L("The global hotkeys could not be installed. Use the buttons in the window to talk and stop.", "全局快捷键没装上：请用窗口里的按钮说话和停止。")) }
@@ -311,6 +316,7 @@ final class AppModel: ObservableObject, AgentHost {
             showSettings = true
             return
         }
+        if kind == .voiceModel, SpeechModels.shared.state(language) == .downloadable { return downloadSpeechModel() }
         watchSetupUntil = Date().addingTimeInterval(10 * 60)
         Task {
             await Setup.fix(kind)
@@ -343,6 +349,22 @@ final class AppModel: ObservableObject, AgentHost {
         // Never into an open microphone.
         guard phase == .idle, !confirmingByVoice else { return }
         speaker.say(.sample)
+    }
+
+    /// Downloads the speech model for the current language after a click on Download.
+    private func downloadSpeechModel() {
+        let language = language, name = VoiceSettings.languageName(language)
+        Task {
+            do {
+                try await SpeechModels.shared.download(language) { self.refreshSetup() }
+                if SpeechModels.shared.state(language) == .installed {
+                    addLog(.dim, L("The speech model for \(name) is ready.", "\(name)语音模型已就绪。"))
+                }
+            } catch {
+                addLog(.error, L("The speech model could not be downloaded: \(error.localizedDescription)", "语音模型下载失败：\(error.localizedDescription)"))
+            }
+            refreshSetup()
+        }
     }
 
     private func languageChanged() {
@@ -679,6 +701,8 @@ final class AppModel: ObservableObject, AgentHost {
                 flash(.failed(problem == SpeechInput.noMicrophoneAccess ? L("No microphone permission", "没有麦克风权限") : L("No speech recognition permission", "没有语音识别权限")), seconds: 5)
                 return
             }
+            // Right after launch or a language change, it may not be known yet that the model is there.
+            if SpeechInput.availability(language) != .ready, await SpeechModels.shared.refresh(language) { refreshSetup() }
             // Released (or pressed again) while permissions were being checked.
             guard phase == .starting, beginID == id else { return }
             do {
@@ -759,6 +783,7 @@ final class AppModel: ObservableObject, AgentHost {
             phase = .idle
             guard !text.isEmpty else {
                 stoppedForVoice = false
+                refreshSetup()  // in case the speech model is gone
                 addLog(.dim, L("Didn't catch that. Please say it again.", "没听清，请再说一次。"))
                 flash(.hint(L("Didn't catch that, please say it again", "没听清，请再说一次")), seconds: 2.5)
                 if voice.speak != .off { speaker.say(.notHeard) }

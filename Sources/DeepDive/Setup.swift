@@ -50,12 +50,19 @@ enum Setup {
             let detail: String = switch availability {
             case .ready: L("Installed", "已安装")
             case .noOnDeviceModel: L("Turn on Dictation in System Settings → Keyboard → Dictation, add “\(name)” and wait for the model to download", "在 系统设置 → 键盘 → 听写 里打开听写，添加「\(name)」，等模型下载完")
+            case .downloadable: L("Needed for voice input in this language. macOS downloads the model from Apple; speech is then recognized on this Mac", "用这个语言说话需要它。模型由 macOS 从 Apple 下载，之后只在本机识别")
+            case .downloading(let fraction): fraction > 0 ? L("Downloading: \(Int(fraction * 100))%", "正在下载：\(Int(fraction * 100))%") : L("Downloading…", "正在下载…")
             case .unsupported: L("macOS has no speech recognition for this language. Choose another one", "系统不支持这个语言的语音识别，请换一个语言")
+            }
+            let action: String? = switch availability {
+            case .noOnDeviceModel: L("Open Dictation Settings", "打开听写设置")
+            case .downloadable: L("Download", "下载")
+            default: nil
             }
             items.append(SetupItem(
                 kind: .voiceModel, title: L("On-device speech model: \(name)", "\(name) 离线识别模型"),
                 detail: detail,
-                ok: availability == .ready, required: false, action: availability == .noOnDeviceModel ? L("Open Dictation Settings", "打开听写设置") : nil))
+                ok: availability == .ready, required: false, action: action))
         }
         if vision {
             let screen = CGPreflightScreenCaptureAccess()

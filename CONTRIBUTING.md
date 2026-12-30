@@ -38,6 +38,7 @@ See the **Roadmap** in the [README](README.md#roadmap). Items under "Good first 
 | `Screenshot.swift` | ScreenCaptureKit screenshots of the frontmost window only |
 | `Stopper.swift` | Global keys: stop hotkey and hold-to-talk |
 | `Voice.swift` | On-device speech recognition, the talk-key detector, spoken feedback |
+| `SpeechModel.swift` | Downloading speech models and recognizing with them (macOS 26 and later) |
 | `Benchmark.swift`, `BenchmarkRunner.swift` | Developer benchmark: task file, checks, results; the runner inside the app |
 
 ## Development
@@ -48,6 +49,7 @@ DEEPDIVE_SNAPSHOTS=/tmp/deepdive-ui swift test --filter SnapshotTests   # render
 swift scripts/make-readme-images.swift /tmp/deepdive-ui                 # then redraw the README illustrations in assets/
 ./scripts/check-dialogs.sh    # click the buttons of invisible test dialogs (after changing AlertRunner)
 ./scripts/check-input.sh      # CI only: fill a form, drag and draw in a real window with real input events
+./scripts/check-speech.sh     # CI only: download the Chinese model and recognize a spoken sentence from a file
 ./scripts/build-app.sh        # build and sign build/DeepDive.app
 ./scripts/check-launch.sh     # for CI: start the built app for ten seconds; fails if it quits (opens a real DeepDive)
 open build/DeepDive.app
